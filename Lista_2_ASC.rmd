@@ -1,0 +1,1400 @@
+---
+title: "Lista 2"
+author: "Amelia Dorożko"
+date: '`r Sys.Date()`'
+subtitle: Analiza szeregów czasowych
+fontsize: 12pt
+
+output:
+  pdf_document:
+    toc: true
+    fig_caption: true
+    fig_width: 5
+    fig_height: 4
+    number_sections: true
+    dev: cairo_pdf
+  html_document:
+    toc: true
+    df_print: paged
+
+header-includes:
+- \usepackage[OT4]{polski}
+- \usepackage[utf8]{inputenc}
+- \usepackage{graphicx}
+- \usepackage{float}
+---
+
+
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = FALSE,
+  dev.args = list(png = list(type = "cairo"))
+)
+  
+library(dplyr)
+library(knitr)
+library(ggplot2)
+library(kableExtra)
+library(astsa)
+library(forecast)
+library(tseries) 
+library(randtests)
+library(fpp2)
+library(lmtest)
+library(gridExtra)
+
+opts_chunk$set(fig.path='figure/', fig.align='center', fig.pos='H', 
+               fig.width=5, fig.height=4)
+```
+\newpage
+\section{Zadanie 3}
+
+W tej części raportu zajmiemy się analizą danych \texttt{gtemp\_both}, które opisują, jak zmieniała się średnia temperatura na Ziemi w latach 1850-2023. Wartości te mierzone względem średniej temperatury globalnej wyznaczonej dla okresu 1991-2020.
+
+Naszym głównym zadaniem jest dopasowanie do tych danych modelu autoregresji (AR), który pomoże nam zrozumieć strukturę tych zmian i przewidzieć przyszłe wartości. Aby to zrobić poprawnie, najpierw przygotujemy dane, usuwając z nich trend za pomocą dwóch metod: różnicowania oraz dopasowania wielomianu. W dalszej kolejności sprawdzimy, który model najlepiej opisuje rzeczywistość, korzystając z testów statystycznych oraz kryteriów takich jak AIC i FPE. Całość zakończą prognozy, które pokażą, jakich temperatur możemy się spodziewać w nadchodzących latach.
+
+\subsection{Sprawdzenie stacjonarności danych i zastosowanie odpowiednich transformacji poprzedzających dopasowanie modeli stacjonarnych.}
+
+```{r Zadanie3_a_dane, message=FALSE, echo=FALSE, warning=FALSE}
+dane <- gtemp_both
+```
+
+```{r Zadanie3_a_wykres1, message=FALSE, echo=FALSE, warning=FALSE, fig.pos="H", fig.width=6, fig.height=4, fig.align='center', fig.cap = "\\label{fig:Gtemp}Wykres szeregu czasowego danych gtemp\\_both"}
+# wykres szeregu
+autoplot(dane) + labs(x = "Rok")
+```
+
+```{r Zadanie3_a_wykres2, message=FALSE, echo=FALSE, warning=FALSE, fig.pos="H", fig.width=6, fig.height=5, fig.align='center', fig.cap = "\\label{fig:gtempACFiPACF}Szereg gtemp\\_both oraz odpowiadające mu ACF i PACF."}
+# wykres szeregu, ACF oraz PACF
+ggtsdisplay(dane, main="Szereg gtemp_both: Dane surowe")
+```
+Jak pokazano na Rysunku \ref{fig:Gtemp} oraz na wykresach ACF i PACF przedstawionych na Rysunku \ref{fig:gtempACFiPACF}, szereg \textit{gtemp\_both} ma wyraźnie niestacjonarny charakter. Na wykresie przebiegu czasowego dominuje wyraźny, nieliniowy trend wzrostowy, który nasila się szczególnie po 1970 roku, co uniemożliwia przyjęcie założenia o stałej średniej w czasie. Potwierdzeniem tej obserwacji jest wykres funkcji autokorelacji (ACF), której wartości pozostają wysokie i zanikają bardzo powoli, co jest typowym objawem występowania trendu deterministycznego. Dodatkowo, funkcja autokorelacji cząstkowej (PACF) wykazuje bardzo silną wartość dla pierwszego opóźnienia ($lag = 1$), co sugeruje silną zależność bieżącej obserwacji od wartości z poprzedniego okresu. Warto również zauważyć, że badany szereg nie wykazuje sezonowości, co potwierdza brak regularnych, powtarzalnych wzorców na wykresach oraz wynik funkcji \textit{nsdiffs}, który potwierdzają jej nieobecność. Jednocześnie ocena wizualna pozwala stwierdzić, że mimo braku stabilności średniej, wariancja szeregu jest względnie stała w czasie. Amplituda wahań temperatur nie wykazuje tendencji do systematycznego zwiększania się wraz ze wzrostem poziomu szeregu.  W związku z powyższym, przed przystąpieniem do modelowania AR($p$), niezbędne jest zastosowanie transformacji stabilizujących średnią, takich jak różnicowanie lub eliminacja trendu wielomianowego.
+
+```{r Zadanie3_a_transformacja, message=FALSE, echo=FALSE, warning=FALSE, fig.pos="H", fig.width=6, fig.height=5, fig.align='center', fig.cap = "\\label{fig:boxcox}Transformacje Boxa-Coxa zastosowane do szeregu gtemp\\_both."}
+# Ponieważ szereg zawiera wartości ujemne
+a <- abs(min(dane)) + 1
+dane_pos <- dane + a
+# Sprawdzenie sugerowanej wartości lambda
+lambda_sugestia <- BoxCox.lambda(dane_pos)
+# Porównanie
+dane_bc_0 <- BoxCox(dane_pos, lambda = 0)
+dane_bc_sug <- BoxCox(dane_pos, lambda = lambda_sugestia)
+# Wykresy 
+autoplot(cbind("Oryginalne" = dane, 
+               "Logarytmiczna (lambda=0)" = dane_bc_0, 
+               "Sugerowana Box-Cox" = dane_bc_sug), facets = TRUE) +
+  labs(title = "Wpływ transformacji Boxa-Coxa na szereg gtemp_both",
+       y = "Wartości", x = "Czas") +
+  theme_minimal()
+```
+
+Z Rysunku \ref{fig:boxcox} wynika, że transformacja Boxa-Coxa nie jest konieczna. Wykresy przedstawiające dane w skali oryginalnej, logarytmicznej oraz po zastosowaniu sugerowanej transformacji mają bardzo zbliżony kształt, a rozrzut wartości pozostaje praktycznie niezmienny. Brak widocznej zależności między poziomem szeregu a amplitudą wahań potwierdza, że wariancja jest stabilna w czasie. W związku z tym w dalszej analizie pozostajemy przy danych w ich oryginalnej skali.
+
+\subsection{Wybór wariantu różnicowania}
+
+```{r Zadanie3_a_roznicowanie1, message=FALSE, echo=FALSE, warning=FALSE, fig.pos="H", fig.width=6, fig.height=5, fig.align='center', fig.cap = "\\label{fig:gtemp_diff1}Szereg gtemp\\_both po różnicowaniu pierwszego rzędu wraz z ACF i PACF."}
+k_diffs <- ndiffs(dane) 
+# k_nsdiffs <- nsdiffs(dane) Brak sezonowości
+
+# Wykonanie różnicowania pierwszego stopnia 
+dane.diff.1 <- diff(dane, lag=1)
+
+# Wizualizacja po różnicowaniu
+ggtsdisplay(dane.diff.1, main="Szereg gtemp_both po różnicowaniu (d=1)")
+```
+
+```{r Zadanie3_a_roznicowanie2, message=FALSE, echo=FALSE, warning=FALSE, fig.pos="H", fig.width=6, fig.height=4, fig.align='center', fig.cap = "\\label{fig:diff_compare}Porównanie szeregu gtemp\\_both po pierwszym i drugim różnicowaniu."}
+# Wykonanie drugiego różnicowania 
+dane.diff.2 <- diff(dane.diff.1, lag=1)
+
+# Porównanie wizualne różnicowania pierwszego i drugiego stopnia
+autoplot(cbind("d=1" = dane.diff.1, "d=2" = dane.diff.2), facets=TRUE) +
+  labs(title="Porównanie szeregu po pierwszym i drugim różnicowaniu",
+       y="Wartości zróżnicowane") +
+  theme_minimal()
+```
+
+```{r Zadanie3_a_roznicowanie2.2, message=FALSE, echo=FALSE, warning=FALSE, fig.pos="H", fig.width=6, fig.height=4, fig.align='center', fig.cap = "\\label{fig:gtemp_diff2}Szereg gtemp\\_both po drugim różnicowaniu wraz z ACF i PACF."}
+
+# Analiza ACF dla drugiego różnicowania
+ggtsdisplay(dane.diff.2, main="Szereg gtemp_both po drugim różnicowaniu (d=2)")
+```
+
+Porównanie szeregu po pierwszym i drugim różnicowaniu (Rysunek \ref{fig:diff_compare}) pokazuje, że zastosowanie różnicowania $d=2$ nie zmienia istotnie wyglądu przebiegu szeregu czasowego względem $d=1$. Oba szeregi oscylują wokół średniej zero i mają podobną amplitudę wahań, co oznacza, że drugie różnicowanie nie wnosi dodatkowej korzyści w zakresie stabilizacji średniej. Jednocześnie wykresy ACF i PACF po drugim różnicowaniu (Rysunek \ref{fig:gtemp_diff2}) wykazują nieco większe wartości autokorelacji dla niektórych opóźnień niż w przypadku $d=1$. Oznacza to, że dodatkowe różnicowanie wprowadza do danych dodatkową strukturę zależności. W praktyce prowadzi to do niepotrzebnego komplikowania modelu i może wymuszać stosowanie bardziej złożonych modeli AR($p$). Dodatkowym argumentem przemawiającym za wyborem różnicowania pierwszego rzędu jest wynik funkcji \textit{ndiffs}, która również wskazuje na konieczność zastosowania $d=1$. 
+
+Efekty operacji różnicowania pierwszego stopnia można ocenić bezpośrednio na Rysunku \ref{fig:gtemp_diff1}. Wykres pokazuje, że różnicowanie skutecznie usunęło trend deterministyczny, przekształcając dane w proces oscylujący wokół stałej średniej bliskiej zeru. Szereg po różnicowaniu przypomina teraz realizację procesu stacjonarnego. Dodatkowo wahania szeregu wykazują względnie stałą amplitudę w całym badanym okresie, co sugeruje stabilność wariancji i brak konieczności stosowania dodatkowych transformacji potęgowych.
+
+Wykresy ACF i PACF (Rysunek \ref{fig:gtemp_diff1}) po różnicowaniu potwierdzają uzyskanie stacjonarności szeregu. Funkcja ACF gwałtownie spada i szybko zanika, co świadczy o skutecznym usunięciu trendu i braku silnych korelacji długookresowych. Jedyny wyraźniejszy pik pojawia się przy opóźnieniu $lag=12$, jednak jego wartość niewykracza istotnie powyżej progów istotności. Na wykresie PACF widoczne są natomiast wyraźne, istotne statystycznie piki dla początkowych opóźnień (do $lag= 5$), które są przesłanką do dopasowania modelu klasy AR($p$) dla rzędu $p=5$.
+
+\subsection{Estymacja i eliminacja trendu wielomianowego.}
+
+```{r Zadanie3_a_trend_wykresy1, message=FALSE, echo=FALSE, warning=FALSE, fig.pos="H", fig.width=6, fig.height=3, fig.align='center', fig.cap = "\\label{fig:trend_lin}Szereg gtemp\\_both z dopasowanym trendem liniowym."}
+# Estymacja i eliminacja trendu wielomianowego
+
+# Dopasowanie trendu wielomianowego stopnia 1 (liniowy) i 2 (kwadratowy)
+dane.trend.1 <- tslm(dane ~ trend)
+dane.trend.2 <- tslm(dane ~ trend + I(trend^2))
+
+# reszty [dane.reszty.x] w modelach z trendem wielomianowym
+dane.reszty.1 <- dane - dane.trend.1$fitted
+dane.reszty.2 <- dane - dane.trend.2$fitted
+
+# Dla modelu liniowego:
+autoplot(cbind(dane, dane.trend.1$fitted), lwd=1) +
+  labs(title="Gtemp_both: Trend liniowy", 
+       x="Rok", y="Odchylenie temperatury") +
+  theme_minimal()
+```
+
+```{r Zadanie3_a_trend_wykresy1.2, message=FALSE, echo=FALSE, warning=FALSE, fig.pos="H", fig.width=6, fig.height=5, fig.align='center', fig.cap = "\\label{fig:reszty_trend1}Reszty po dopasowaniu trendu liniowego wraz z ACF i PACF."}
+ggtsdisplay(dane.reszty.1, main="Reszty: Trend liniowy")
+
+```
+
+```{r Zadanie3_a_trend_wykresy2, message=FALSE, echo=FALSE, warning=FALSE, fig.pos="H", fig.width=6, fig.height=3, fig.align='center', fig.cap = "\\label{fig:trend_quad}Szereg gtemp\\_both z dopasowanym trendem kwadratowym."}
+
+# Dla modelu kwadratowego:
+autoplot(cbind(dane, dane.trend.2$fitted), lwd=1) +
+  labs(title="Gtemp_both: Trend kwadratowy", 
+       x="Rok", y="Odchylenie temperatury") +
+  theme_minimal()
+```
+
+```{r Zadanie3_a_trend_wykresy2.2, message=FALSE, echo=FALSE, warning=FALSE, fig.pos="H", fig.width=6, fig.height=5, fig.align='center', fig.cap = "\\label{fig:reszty_trend2}Reszty po dopasowaniu trendu kwadratowego wraz z ACF i PACF."}
+ggtsdisplay(dane.reszty.2, main="Reszty: Trend kwadratowy")
+```
+
+```{r Zadanie3_a_trend_wykresy3, message=FALSE, echo=FALSE, warning=FALSE, fig.pos="H", fig.width=6, fig.height=5, fig.align='center'}
+dane.trend.3 <- tslm(dane ~ poly(trend, 3))
+#autoplot(cbind(dane, dane.trend.3$fitted), lwd=1)
+# Wyznaczenie reszt
+#dane.reszty.3 <- residuals(dane.trend.3)
+# Wykres reszt oraz funkcji ACF i PACF
+#ggtsdisplay(dane.reszty.3, main="Reszty: Trend wielomianowy stopnia 3")
+```
+
+Dopasowania trendów wielomianowych przedstawione na Rysunkach \ref{fig:trend_lin}, \ref{fig:reszty_trend1}, \ref{fig:trend_quad} oraz \ref{fig:reszty_trend2} prowadzią do wniosku, że najbardziej adekwatnym modelem trendu dla szeregu \textit{gtemp\_both} jest trend kwadratowy. Trend liniowy (Rysunek \ref{fig:trend_lin}) nie nadąża za przyspieszającym wzrostem temperatur w ostatnich dekadach, co wyraźnie widać w strukturze reszt (Rysunek \ref{fig:reszty_trend1}), gdzie pozostaje silna nieliniowość oraz istotne autokorelacje.
+
+Zastosowanie trendu kwadratowego (Rysunek \ref{fig:trend_quad}) znacząco poprawia dopasowanie do danych, lepiej odwzorowując długookresową, przyspieszającą zmianę temperatur. Reszty po odjęciu trendu kwadratowego (Rysunek \ref{fig:reszty_trend2}) są wyraźnie bardziej jednorodne, a ich struktura autokorelacyjna jest prostsza i łatwiejsza do modelowania. Próba zastosowania trendu wyższego rzędu (np. stopnia 3) nie przynosi istotnej poprawy, zmienia się lekko kształt dopasowania wizualnego, nie wpływając znacząco na charakter ACF i PACF reszt. Oznacza to, że dalsze zwiększanie stopnia wielomianu prowadziłoby jedynie do niepotrzebnego komplikowania modelu i ryzyka nadmiernego dopasowania do szumu losowego.
+
+W efekcie model kwadratowy stanowi najlepszy kompromis między prostotą a zdolnością uchwycenia nieliniowej tendencji wzrostowej, a reszty po jego zastosowaniu są dobrze przygotowane do dalszego modelowania. Analiza PACF reszt wskazuje dodatkowo, że potencjalny rząd modelu AR($p$) może wynosić $p=1$ lub $p=12$, co wynika z obecności istotnych pików na tych opóźnieniach na wykresie PACF.
+
+\subsection{Wybór optymalnych rzędów modeli autoregresji (p)}
+
+```{r Zadanie3_b_wykresy1, message=FALSE, echo=FALSE, warning=FALSE, fig.pos="H", fig.width=6, fig.height=4, fig.align='center', fig.cap = "\\label{fig:pacf_compare}Porównanie funkcji PACF dla szeregu po różnicowaniu oraz dla reszt po trendzie kwadratowym."}
+# Identyfikacja rzędu p w modelu AR(p) na podstawie PACF
+autoplot(Pacf(dane.diff.1, plot=FALSE)) + 
+  labs(title="PACF dla szeregu po różnicowaniu (d=1)")
+
+autoplot(Pacf(dane.reszty.2, plot=FALSE)) + 
+  labs(title="PACF dla reszt trendu kwadratowego")
+```
+Porównanie PACF na Rysunku 11 i \ref{fig:pacf_compare} wskazuje na wyraźnie odmienne struktury zależności w resztach. Na wykresie dla szeregu po różnicowaniu ($d=1$) obserwujemy ciąg istotnych statystycznie pików dla opóźnień od 1 do 5, co sugeruje konieczność zastosowania modelu wyższego rzędu, prawdopodobnie AR(5). Z kolei w przypadku reszt z modelu z trendem kwadratowym, funkcja PACF prezentuje inną charakterystykę: dominuje bardzo silny pik dla pierwszego opóźnienia, po którym następuje wyciszenie, oraz widoczny sygnał przy opóźnieniu 12. Może to wskazywać na prostszy model AR(1) lub bardziej złożony AR(12).
+
+```{r Zadanie3_b_AIC1, message=FALSE, echo=FALSE, warning=FALSE, fig.pos="H", fig.width=6, fig.height=4, fig.align='center', fig.cap = "\\label{fig:aic_diff}Wartości kryterium AIC dla modeli AR(p) oszacowanych na szeregu po różnicowaniu."}
+n <- length(dane)
+p.max.AIC <- floor(10*log10(n))
+
+# Obliczanie AIC 
+ar.aic.diff <- ar(dane.diff.1, aic = TRUE)$aic
+ar.aic.trend <- ar(dane.reszty.2, aic = TRUE)$aic
+
+# Wykres AIC
+plot(0:(length(ar.aic.diff)-1), ar.aic.diff, type="b", xlab="p", ylab="AIC", main="AIC: Różnicowanie")
+grid()
+
+# Minimalne AIC 
+p_aic_diff <- which.min(ar.aic.diff) - 1   
+p_aic_trend <- which.min(ar.aic.trend) - 1 
+```
+
+```{r Zadanie3_b_AIC2, message=FALSE, echo=FALSE, warning=FALSE, fig.pos="H", fig.width=6, fig.height=4, fig.align='center', fig.cap = "\\label{fig:aic_trend2} Wartości kryterium AIC dla modeli AR(p) oszacowanych na danych po usunięciu trendu kwadratowego."}
+# Wykres AIC
+plot(0:(length(ar.aic.trend)-1), ar.aic.trend, type="b", xlab="p", ylab="AIC", main="AIC: Trend kwadratowy")
+grid()
+```
+
+
+Dodatkowego wglądu w strukturę modeli dostarczają Rysunki \ref{fig:aic_diff} i \ref{fig:aic_trend2}, przedstawiające wartości kryterium informacyjnego AIC dla różnych rzędów autoregresji, potwierdzają one obserwacje poczynione na podstawie funkcji PACF. Dla szeregu poddanego różnicowaniu ($d=1$), funkcja AIC osiąga swoje globalne minimum dla $p=5$. W przypadku reszt trendu kwadratowego, kryterium to wskazuje na znacznie prostszą strukturę, globalne minimum przypada dla $p=1$.
+
+```{r Zadanie3_b_FPE_rozni, message=FALSE, echo=FALSE, warning=FALSE, fig.pos="H", fig.width=6, fig.height=4, fig.align='center', fig.cap = "\\label{fig:fpe_diff} Wartości kryterium FPE dla modeli AR(p) oszacowanych na danych po różnicowaniu."}
+# Dla danych po różnicowaniu
+dane.reszty <- dane.diff.1
+N <- length(dane.reszty)
+
+p.max.FPE <- floor(2 * sqrt(N))
+fpe.diff <- numeric(p.max.FPE)
+
+for (p in 1:p.max.FPE) {
+  c.MN <- (N + p) / (N - p)
+  fpe.value <- ar(dane.reszty, aic=FALSE, method="yw", order.max=p)$var.pred
+  fpe.diff[p] <- c.MN * fpe.value
+}
+
+plot(1:p.max.FPE, fpe.diff, type="b", xlab="p", ylab="FPE",
+     main="FPE: Różnicowanie")
+fpe.lin <- which(fpe.diff == min(fpe.diff))   
+
+```
+
+```{r Zadanie3_b_FPE_kwad, message=FALSE, echo=FALSE, warning=FALSE, fig.pos="H", fig.width=6, fig.height=4, fig.align='center', fig.cap = "\\label{fig:fpe_trend2}Wartości kryterium FPE dla modeli AR(p) oszacowanych na danych po usunięciu trendu kwadratowego."}
+# Dla reszt po trendzie kwadratowym
+dane.reszty <- dane.reszty.2
+N <- length(dane.reszty)
+
+p.max.FPE <- floor(2 * sqrt(N))
+fpe.trend <- numeric(p.max.FPE)
+
+for (p in 1:p.max.FPE) {
+  c.MN <- (N + p) / (N - p)
+  fpe.value <- ar(dane.reszty, aic=FALSE, method="yw", order.max=p)$var.pred
+  fpe.trend[p] <- c.MN * fpe.value
+}
+
+plot(1:p.max.FPE, fpe.trend, type="b", xlab="p", ylab="FPE",
+     main="FPE: Trend kwadratowy")
+fpe.kwad <- which(fpe.trend == min(fpe.trend))  
+```
+
+
+Również Rysunki \ref{fig:fpe_diff} i \ref{fig:fpe_trend2} pokazujące kryterium FPE w pełni potwierdzają wcześniejsze wskazania oparte na analizie AIC oraz PACF. W przypadku danych poddanych różnicowaniu ($d=1$), funkcja FPE osiąga wyraźne minimum dla rzędu $p=5$. Z kolei dla reszt po eliminacji trendu kwadratowego, kryterium FPE wskazuje na znacznie prostszy model, osiągając najniższą wartość już dla $p=1$. 
+
+Podsumowując, oba kryteria informacyjne (AIC i FPE) są ze sobą zgodne: dla różnicowania przyjmujemy model AR(5), a dla trendu kwadratowego model AR(1).
+
+\subsection{Wyznaczenie estymatorów parametrów dla zidentyfikowanych modeli autoregresji: metoda Yule'a-Walkera oraz metoda największej wiarogodności (MLE).}
+
+```{r Zadanie3_c_estymatory_rozni, message=FALSE, echo=FALSE, warning=FALSE}
+# Metoda Yule’a-Walkera (estymacja wstępna)
+ar.fit.diff.yw <- ar(dane.diff.1, order.max=5, aic=FALSE, method="yule-walker")
+coef.diff.yw <- ar.fit.diff.yw$ar
+var.wn.diff.yw <- ar.fit.diff.yw$var.pred 
+cov.diff.yw <- ar.fit.diff.yw$asy.var.coef  # Macierz kowariancji
+order.diff.yw <- ar.fit.diff.yw$order       # Rząd
+
+# Metoda MLE
+ar.fit.diff.mle <- ar(dane.diff.1, order.max=5, aic=FALSE, method="mle")
+coef.diff.mle <- ar.fit.diff.mle$ar
+var.wn.diff.mle <- ar.fit.diff.mle$var.pred
+order.diff.mle <- ar.fit.diff.mle$order #Rząd
+
+# Metody Burg i OLS
+ar.fit.diff.burg <- ar(dane.diff.1, order.max=5, aic=FALSE, method="burg")
+ar.fit.diff.ols <- ar(dane.diff.1, order.max=5, aic=FALSE, method="ols")
+
+porownanie_diff <- data.frame(
+  Parametr = c("$\\phi_1$", "$\\phi_2$", "$\\phi_3$", "$\\phi_4$", "$\\phi_5$", "$\\sigma^2$ (WN)"),
+  "Yule-Walker" = c(coef.diff.yw, var.wn.diff.yw),
+  "MLE" = c(coef.diff.mle, var.wn.diff.mle),
+  "Burg" = c(ar.fit.diff.burg$ar, ar.fit.diff.burg$var.pred),
+  "OLS" = c(ar.fit.diff.ols$ar, ar.fit.diff.ols$var.pred),
+  check.names = FALSE
+)
+
+kable(porownanie_diff, 
+      digits = 4, 
+      caption = "Porównanie estymatorów dla modelu AR(5) - różnicowanie \\label{tab:estymator_rozn}",
+      row.names = FALSE, 
+      align = "c") 
+```
+Z danych przedstawionych w Tabela \ref{tab:estymator_rozn} wynika, że wszystkie metody estymacji Yule’a-Walkera, MLE, Burg oraz OLS prowadzą do bardzo zbliżonych wartości współczynników modelu AR(5). Różnice między metodami są niewielkie, co świadczy o stabilności struktury autoregresyjnej po różnicowaniu. Jednocześnie wariancja składnika losowego jest najniższa dla metod MLE i Burg, co sugeruje, że zapewniają one najlepsze dopasowanie spośród porównywanych podejść. Metoda Yule’a-Walkera, choć nieco mniej efektywna, daje wyniki jakościowo zgodne z pozostałymi estymatorami.
+
+```{r Zadanie3_c_estymatory_trend, message=FALSE, echo=FALSE, warning=FALSE}
+# Metoda Yule’a-Walkera
+ar.fit.trend.yw <- ar(dane.reszty.2, order.max=1, aic=FALSE, method="yule-walker")
+coef.trend.yw <- ar.fit.trend.yw$ar
+var.wn.trend.yw <- ar.fit.trend.yw$var.pred
+cov.trend.yw <- ar.fit.trend.yw$asy.var.coef # Macierz kowariancji
+order.trend.yw <- ar.fit.trend.yw$order #Rząd
+
+# Metoda MLE
+ar.fit.trend.mle <- ar(dane.reszty.2, order.max=1, aic=FALSE, method="mle")
+coef.trend.mle <- ar.fit.trend.mle$ar
+var.wn.trend.mle <- ar.fit.trend.mle$var.pred
+order.trend.mle <- ar.fit.trend.mle$order #Rząd
+
+# Metody Burga i OLS
+ar.fit.trend.burg <- ar(dane.reszty.2, order.max=1, aic=FALSE, method="burg")
+ar.fit.trend.ols <- ar(dane.reszty.2, order.max=1, aic=FALSE, method="ols")
+
+porownanie_trend <- data.frame(
+  Parametr = c("$\\phi_1$", "$\\sigma^2$ (WN)"),
+  "Yule-Walker" = c(coef.trend.yw, var.wn.trend.yw),
+  "MLE" = c(coef.trend.mle, var.wn.trend.mle),
+  "Burg" = c(ar.fit.trend.burg$ar, ar.fit.trend.burg$var.pred),
+  "OLS" = c(ar.fit.trend.ols$ar, ar.fit.trend.ols$var.pred),
+  check.names = FALSE
+)
+
+kable(porownanie_trend, 
+      digits = 4, 
+      caption = "Porównanie estymatorów dla modelu AR(1) - trend kwadratowy \\label{tab:estymator_ternd}",
+      row.names = FALSE, 
+      align = "c")
+```
+
+Wartości współczynników przedstawione w Tabeli \ref{tab:estymator_ternd} potwierdzją, że w przypadku prostego modelu AR(1) wszystkie metody estymacji prowadzą do praktycznie identycznych wyników. Zarówno współczynnik autoregresji, jak i wariancja białego szumu różnią się jedynie w trzecim lub czwartym miejscu po przecinku. Oznacza to, że przy tak niskim rzędzie modelu wybór metody estymacji nie ma istotnego wpływu na wynik, a struktura procesu jest wyjątkowo stabilna. Podobnie jak wcześniej, MLE i Burg minimalnie obniżają wariancję reszt, lecz różnice są marginalne.
+
+\subsection{Weryfikacja istotności współczynników modeli autoregresji.}
+
+Kolejnym kluczowym etapem analizy jest ocena istotności statystycznej wyznaczonych parametrów $\phi_i$. Testowanie istotności opiera się na sprawdzeniu hipotezy zerowej $H_0: \phi_i = 0$, przeciwko hipotezie alternatywnej $H_1: \phi_i \neq 0$. 
+
+Wykorzystując twierdzenie o asymptotycznej normalności estymatorów, skonstruowano przedziały ufności na poziomie ufności $1-\alpha = 0.95$. Weryfikacja hipotez odbywa się poprzez sprawdzenie, czy wyznaczone przedziały zawierają zero. Jeśli przedział ufności dla danego parametru obejmuje wartość 0, brak jest podstaw do odrzucenia hipotezy zerowej $H_0: \phi_i = 0$, co sugeruje, że dany współczynnik jest nieistotny statystycznie i mógłby zostać usunięty z modelu w celu jego uproszczenia .
+
+
+```{r Zadanie3_d_przedzialy, message=FALSE, echo=FALSE, warning=FALSE}
+# Model diff
+
+# Asymptotyczne przedziały ufności
+model <- ar.fit.diff.yw
+hat.theta <- model$ar
+se <- sqrt(diag(model$asy.var.coef))
+TL <- hat.theta - ( qnorm(1-0.05/2) * se )
+TU <- hat.theta + ( qnorm(1-0.05/2) * se )
+
+# Sprawdzenie nieistotnych 
+nieistotne_diff <- which(TL < 0 & TU > 0)
+
+# Procedura uproszczona
+model.uproszczone <- ar.fit.diff.yw
+hat.theta.uproszczone <- model.uproszczone$ar
+hat.theta.uproszczone.sd <- sqrt(diag(model.uproszczone$asy.var.coef))
+
+# Wskaźniki ratios
+ratios.uproszczone <- hat.theta.uproszczone / ( qnorm(1-0.05/2) * hat.theta.uproszczone.sd ) 
+model.ind.istotne.uproszczone <- which(abs(ratios.uproszczone) >= 1)
+
+# Model trend
+
+# Asymptotyczne przedziały ufności
+model.tr <- ar.fit.trend.yw
+hat.theta.tr <- model.tr$ar
+se.tr <- sqrt(diag(model.tr$asy.var.coef))
+TL.tr <- hat.theta.tr - ( qnorm(1-0.05/2) * se.tr )
+TU.tr <- hat.theta.tr + ( qnorm(1-0.05/2) * se.tr )
+
+# Procedura uproszczona 
+model.uproszczone.tr <- ar.fit.trend.yw
+hat.theta.uproszczone.tr <- model.uproszczone.tr$ar
+hat.theta.uproszczone.tr.sd <- sqrt(diag(model.uproszczone.tr$asy.var.coef))
+
+# Wskaźniki ratios
+ratios.tr <- hat.theta.uproszczone.tr / ( qnorm(1-0.05/2) * hat.theta.uproszczone.tr.sd )
+model.ind.istotne.tr <- which(abs(ratios.tr) >= 1)
+
+
+tabela_istotnosc_final <- data.frame(
+  Model = c(rep("Różnicowanie AR(5)", 5), "Trend kwadratowy AR(1)"),
+  Parametr = c("$\\phi_1$", "$\\phi_2$", "$\\phi_3$", "$\\phi_4$", "$\\phi_5$", "$\\phi_1$"),
+  Estymator = c(hat.theta, hat.theta.tr),
+  "Dolna granica" = c(TL, TL.tr),
+  "Górna granica" = c(TU, TU.tr),
+  Istotny = c(ifelse(abs(ratios.uproszczone) >= 1, "TAK", "NIE"), 
+              ifelse(abs(ratios.tr) >= 1, "TAK", "NIE")),
+  check.names = FALSE
+)
+
+kable(tabela_istotnosc_final, 
+      digits = 4, 
+      caption = "Weryfikacja istotności współczynników dla obu modeli \\label{tab:istotność}",
+      row.names = FALSE, 
+      align = "c")
+```
+
+Tabela \ref{tab:istotność} jednoznacznie wskazuje, że wszystkie współczynniki w obu analizowanych modelach (AR(5) po różnicowaniu oraz AR(1) po eliminacji trendu kwadratowego) są statystycznie istotne na poziomie istotności 0.05. Zarówno dolne, jak i górne granice przedziałów ufności znajdują się po jednej stronie zera, co oznacza, że żaden z parametrów nie spełnia warunku $TL < 0 < TU$
+
+W przypadku modelu AR(5) wszystkie pięć współczynników ma przedziały ufności wyraźnie oddalone od zera, co potwierdza, że każdy z nich wnosi istotny wkład w opis dynamiki szeregu po różnicowaniu. Analogicznie, w modelu AR(1) parametr $\phi_1$ również okazuje się istotny, co potwierdza zasadność zastosowania tego prostego modelu do reszt po usunięciu trendu kwadratowego.
+
+Podsumowując, oba modele są dobrze określone pod względem struktury autoregresyjnej, a wszystkie ich współczynniki są statystycznie istotne.
+
+\subsection{Weryfikacja poprawności dopasowania rozważanych modeli autoregresyjnych.}
+
+```{r Zadanie3_e_poprawność_rożni, message=FALSE, echo=FALSE, warning=FALSE, fig.pos="H", fig.width=6, fig.height=6, fig.align='center', fig.cap = "\\label{fig:ar5_diff_diag}Weryfikacja reszt modelu AR(5) oszacowanego na danych po różnicowaniu."}
+# Model diff
+model.diff <- ar.fit.diff.yw
+reszty.diff <- model.diff$resid
+
+n <- length(na.omit(reszty.diff)) 
+limit <- 3 / sqrt(n)
+
+# Wykresy 
+par(mfrow=c(2,2))
+
+plot(reszty.diff,
+     main = "AR(5) Diff: Wykres reszt", 
+     xlab = "Czas",
+     ylab = "Wartość",
+     )
+
+Acf(reszty.diff,
+    lag.max = 30,
+    main = "AR(5) Diff: ACF reszt",
+    xlab = "Opóźnienie",
+    ylab = "Autokorelacja")
+abline(h = c(limit, -limit), col = "red", lwd = 1, lty = 2)
+
+hist(reszty.diff,
+     main = "Histogram reszt (Diff)",
+     xlab = "Wartość",
+     ylab = "Gęstość",
+     prob = TRUE)
+
+qqnorm(reszty.diff,
+       main = "Q-Q plot reszt",
+       xlab = "Kwantyle teoretyczne",
+       ylab = "Kwantyle empiryczne")
+qqline(reszty.diff, col="red")
+
+
+# Testy losowości
+test.lb.diff1 <- Box.test(reszty.diff, lag=1, type="Ljung-Box")
+test.lb.diff <- Box.test(reszty.diff, lag=12, fitdf=model.diff$order, type="Ljung-Box")
+test.tp.diff <- turning.point.test(na.omit(reszty.diff))
+test.rank.diff <- rank.test(na.omit(reszty.diff))
+
+# Testy normalności
+test.sw.diff <- shapiro.test(na.omit(reszty.diff))
+test.jb.diff <- jarque.bera.test(na.omit(reszty.diff))
+```
+Zestaw wykresów diagnostycznych zaprezentowany na Rysunku \ref{fig:ar5_diff_diag} pozwala ocenić jakość reszt modelu AR(5) po różnicowaniu. Wykres przebiegu reszt pokazuje, że oscylują one wokół zera i nie tworzą żadnych wyraźnych, systematycznych wzorców, co sugeruje brak struktury pozostającej po dopasowaniu modelu. ACF reszt wskazuje, że większość autokorelacji mieści się w granicach nieistotności, choć pojedynczy pik może sugerować drobne pozostałości zależności, które nie zostały wyjaśnione przez model. Histogram reszt ma kształt zbliżony do rozkładu normalnego, jest minimalnie prawostronnie skośny, a wykres kwantylowy pokazuje, że reszty w dużej mierze podążają za linią prostą, choć w skrajnych kwantylach pojawiają się niewielkie odchylenia. Całość wskazuje, że model został dopasowany poprawnie, a reszty zachowują się w sposób zbliżony do białego szumu.
+
+```{r Zadanie3_e_poprawność_trend, message=FALSE, echo=FALSE, warning=FALSE, fig.pos="H", fig.width=6, fig.height=6, fig.align='center', fig.cap = "\\label{fig:ar1_trend_diag}Weryfikacja reszt modelu AR(1) oszacowanego na danych po usunięciu trendu kwadratowego."}
+# Model trend
+
+model.tr <- ar.fit.trend.yw
+reszty.tr <- model.tr$resid
+
+n <- length(na.omit(reszty.tr)) 
+limit <- 3 / sqrt(n)
+
+# Wykresy diagnostyczne
+par(mfrow=c(2,2))
+
+plot(reszty.tr,
+     main = "AR(1) Trend: Wykres reszt",
+     xlab = "Czas",
+     ylab = "Wartości")
+
+Acf(reszty.tr,
+    lag.max = 30,
+    main = "AR(1) Trend: ACF reszt",
+    xlab = "Opóźnienie",
+    ylab = "Autokorelacja")
+abline(h = c(limit, -limit), col = "red", lwd = 1, lty = 2)
+
+hist(reszty.tr,
+     main = "Histogram reszt (Trend)",
+     xlab = "Wartość",
+     ylab = "Gęstość",
+     prob = TRUE)
+
+qqnorm(reszty.tr,
+       main = "QQ-plot reszt (Trend)",
+       xlab = "Kwantyle teoretyczne",
+       ylab = "Kwantyle empiryczne")
+qqline(reszty.tr, col="red")
+
+
+# Testy losowości
+test.lb.tr1 <- Box.test(reszty.tr, lag=1, type="Ljung-Box")
+test.lb.tr <- Box.test(reszty.tr, lag=12, fitdf=model.tr$order, type="Ljung-Box")
+test.tp.tr <- turning.point.test(na.omit(reszty.tr))
+test.rank.tr <- rank.test(na.omit(reszty.tr))
+
+# Testy normalności
+test.sw.tr <- shapiro.test(na.omit(reszty.tr))
+test.jb.tr <- jarque.bera.test(na.omit(reszty.tr))
+```
+
+Rysunek \ref{fig:ar1_trend_diag} to zestaw czterech wykresów diagnostycznych oceniających reszty modelu AR(1) po eliminacji trendu kwadratowego. Wykres przebiegu reszt pokazuje, że oscylują one wokół zera i nie tworzą żadnych systematycznych wzorców, co sugeruje brak niewyjaśnionej struktury w danych. ACF reszt praktycznie w całości mieści się w granicach nieistotności, jedynie jeden pik jest nieco wyższy, który może sugerować drobne pozostałości zależności, które nie zostały wyjaśnione przez model. Histogram wskazuje, że rozkład reszt jest zbliżony do normalnego, bez wyraźnych asymetrii czy ciężkich ogonów. Wykres kwantylowy pokazuje, że punkty dobrze układają się wzdłuż linii prostej, co potwierdza zgodność z rozkładem normalnym, z jedynie minimalnymi odchyleniami w skrajnych kwantylach. Całość wskazuje, że model AR(1) został dopasowany bardzo dobrze, a reszty spełniają kluczowe założenia modelowe.
+
+
+```{r Zadanie3_e_poprawność_tabele, message=FALSE, echo=FALSE, warning=FALSE}
+# Testy losowości 
+
+tabela_losowosc <- data.frame(
+  "Nazwa testu" = c("Ljung-Box (lag=1)", "Ljung-Box (lag=12)", "Punktów zwrotnych", "Rangowy (Rank test)"),
+  "Model AR(5) - Diff (p-value)" = c(
+    round(test.lb.diff1$p.value, 4),
+    round(test.lb.diff$p.value, 4),
+    round(test.tp.diff$p.value, 4),
+    round(test.rank.diff$p.value, 4)
+  ),
+  "Model AR(1) - Trend (p-value)" = c(
+    round(test.lb.tr1$p.value, 4),
+    round(test.lb.tr$p.value, 4),
+    round(test.tp.tr$p.value, 4),
+    round(test.rank.tr$p.value, 4)
+  ),
+  check.names = FALSE
+)
+
+kable(tabela_losowosc, 
+      caption = "Porównanie p-value dla testów losowości reszt \\label{tab:losowosc}",
+      row.names = FALSE, 
+      align = "c")
+
+# Testy normalności
+tabela_normalnosc <- data.frame(
+  "Nazwa testu" = c("Shapiro-Wilk", "Jarque-Bera"),
+  "Model AR(5) - Diff (p-value)" = c(
+    round(test.sw.diff$p.value, 4),
+    round(test.jb.diff$p.value, 4)
+  ),
+  "Model AR(1) - Trend (p-value)" = c(
+    round(test.sw.tr$p.value, 4),
+    round(test.jb.tr$p.value, 4)
+  ),
+  check.names = FALSE
+)
+
+kable(tabela_normalnosc, 
+      caption = "Porównanie p-value dla testów normalności reszt \\label{tab:normalnosc}",
+      row.names = FALSE, 
+      align = "c")
+
+```
+
+Wyniki przedstawione w Tabeli \ref{tab:losowosc} jednoznacznie wskazują, że zarówno dla modelu AR(5) po różnicowaniu, jak i dla modelu AR(1) po eliminacji trendu kwadratowego, nie ma podstaw do odrzucenia hipotezy o losowości reszt. Wszystkie p-value testów Ljunga-Boxa, testu punktów zwrotnych oraz testu rangowego przekraczają poziom istotności 0.05, co oznacza brak wykrywalnej autokorelacji oraz brak uporządkowanych wzorców w resztach. Warto zauważyć, że w modelu AR(5) test rangowy daje p-value bliskie granicy istotności, jednak nadal nie wskazuje na odchylenie od losowości. Model AR(1) wypada pod tym względem jeszcze lepiej, osiągając wyraźnie wyższe p‑value we wszystkich testach.
+
+Tabela \ref{tab:normalnosc} pokazuje, że rozkład reszt w obu modelach jest zgodny z założeniem normalności. Zarówno test Shapiro-Wilka, jak i test Jarque-Bera zwracają p-value znacznie powyżej poziomu istotności 0.05, co oznacza brak podstaw do odrzucenia hipotezy o normalnym rozkładzie reszt. Wyniki te sugerują, że reszty nie wykazują ani istotnej asymetrii, ani nadmiernej kurtozy. Model AR(1) ponownie prezentuje nieco lepsze dopasowanie, jednak różnice między modelami są niewielkie i nie wpływają na ogólną ocenę poprawności.
+
+Zarówno wyniki testów statystycznych, jak i analiza wykresów diagnostycznych potwierdzają poprawność dopasowania obu modeli autoregresyjnych. W obu przypadkach reszty nie wykazują regularnych wzorców, a ich przebieg jest zgodny z zachowaniem białego szumu. ACF reszt dla modeli AR(5) i AR(1) mieści się niemal w całości w granicach nieistotności, w obu modelach pojawia się pojedynczy, lekko podwyższony pik, jednak nie przekracza on progów istotności i nie wskazuje na obecność autokorelacji. Histogramy oraz wykresy kwantylowe potwierdzają, że rozkład reszt jest zbliżony do normalnego, z jedynie niewielkimi odchyleniami w skrajnych kwantylach. Łącznie wyniki te wskazują, że oba modele spełniają kluczowe założenia dotyczące reszt, przy czym model AR(1) charakteryzuje się trochę lepszym dopasowaniem.
+
+\subsection{Wykorzystanie dopasowanych modeli autoregresji do konstrukcji prognoz.}
+
+```{r Zadanie3_f_prognoza_roznic, message=FALSE, echo=FALSE, warning=FALSE, fig.pos="H", fig.width=6, fig.height=4, fig.align='center', fig.cap  = "\\label{fig:ProRozn}Prognoza uzyskana z modelu AR(5) po różnicowaniu."}
+n <- length(dane)
+
+# Mordel diff
+model <- ar.fit.diff.yw
+# Prognozy 
+model.prognoza <- predict(model, n.ahead = 10)$pred
+# Odwracamy przekształcenia 
+prognoza <- diffinv(model.prognoza, lag=1, xi = dane[n])
+
+plot(dane, xlim=c(1880, 2033), main="Prognoza - model AR(5) dla różnicowania")
+lines(prognoza, col="red", lwd=2)
+
+autoplot(
+  window(cbind(dane, prognoza), start = 2000)
+) + 
+  labs(
+    title = "Prognoza dla różnicowania (zbliżenie)",
+    x = "Rok",
+    y = "Wartość"
+    )
+
+```
+
+Prognozy uzyskane dla modelu opartego na różnicowaniu przedstawione na Rysunku 19 i \ref{fig:ProRozn} pokazują, że na początku przewidywane wartości charakteryzują się niewielkim, krótkotrwałym spadkiem, po czym stopniowo przechodzą w wyraźną tendencję wzrostową. Przewidywania płynnie przedłużają dotychczasowy przebieg szeregu i dobrze łączą się z ostatnią obserwacją. Model AR(5) zachowuje krótkookresową dynamikę danych, dzięki czemu prognoza odzwierciedla naturalne wahania i nie wprowadza sztucznych skoków. Całość pozostaje spójna z wcześniejszymi wartościami, co świadczy o poprawnym działaniu modelu i stabilności jego struktury.
+
+
+```{r Zadanie3_f_prognoza_trend, message=FALSE, echo=FALSE, warning=FALSE, fig.pos="H", fig.width=6, fig.height=4, fig.align='center', fig.align='center', fig.cap  = "\\label{fig:ProKwad}Prognoza uzyskana z modelu AR(1) z trendem kwadratowym"}
+# Model trend 
+model.tr <- ar.fit.trend.yw
+
+# Prognozy
+model.prognoza.tr <- predict(model.tr, n.ahead = 10)$pred
+t.przyszle <- (length(dane) + 1):(length(dane) + 10)
+trend.przyszly <- predict(dane.trend.2, newdata = data.frame(trend = t.przyszle))
+
+prognoza.tr <- ts(c(tail(dane, 1), trend.przyszly + model.prognoza.tr), 
+                  start = end(dane),
+                  frequency = frequency(dane))
+
+
+plot(dane, xlim=c(1880, 2033), main="Prognoza - model AR(1) dla trendu kwadratowego")
+lines(prognoza.tr, col="red", lwd=2)
+
+autoplot(
+  window(cbind(dane, prognoza.tr), start = 2000)
+) +
+  labs(
+    title = "Prognoza dla trendu kwadratowego (zbliżenie)",
+    x = "Rok",
+    y = "Wartość"
+  )
+
+```
+W przypadku modelu opartego na eliminacji trendu kwadratowego przedstawinego na Rysunku 21 i \ref{fig:ProKwad} prognoza ma charakter wyraźnie wygładzony. Model AR(1) przedłuża nieliniowy trend wzrostowy w sposób stabilny, bez gwałtownych odchyleń czy lokalnych fluktuacji. Prognoza odzwierciedla przede wszystkim długookresową tendencję, co może wynikać z obecności deterministycznej składowej trendu.
+
+Podsumowując, oba modele generują realistyczne i spójne prognozy, lecz różnią się charakterem: model AR(5) po różnicowaniu lepiej oddaje krótkookresowe zmiany i lokalną dynamikę szeregu, natomiast model AR(1) po trendzie kwadratowym zapewnia gładkie i stabilne przedłużenie długookresowej tendencji. 
+
+\subsection{Końcowe wnioski.}
+
+\subsubsection{Zastosowanie operacji różnicowania w celu dopasowania  modelu autoregresji.}
+
+Jednokrotne różnicowanie ($d=1$) pozwoliło skutecznie usunąć nieliniowy trend i przekształcić dany szereg \textit{gtemp\_both} w szereg stacjonarny. Na tej podstawie optymalnym modelem okazał się AR(5), który dobrze odwzorowuje krótkookresową dynamikę i lokalne wahania szeregu. Model spełnia wszystkie kluczowe założenia diagnostyczne, a jego reszty zachowują się jak biały szum. Prognozy generowane przez AR(5) płynnie przedłużają dotychczasowy przebieg szeregu, początkowo wykazując niewielki spadek, a następnie przechodząc w stabilną tendencję wzrostową.
+
+\subsubsection{Estymacja i eliminacja trendu wielomianowego w celu dopasowania  modelu autoregresji.}
+
+Alternatywne podejście polegające na eliminacji deterministycznego trendu kwadratowego pozwoliło na dopasowanie znacznie prostszego modelu AR(1) do uzyskanych reszt. Model ten charakteryzuje się bardzo dobrą diagnostyką: reszty są losowe, zgodne z rozkładem normalnym i pozbawione autokorelacji. Prognozy oparte na AR(1) są wyraźnie wygładzone i odzwierciedlają przede wszystkim długookresowy, deterministyczny trend wzrostowy, bez gwałtownych odchyleń czy lokalnych fluktuacji.
+
+\subsubsection{Podsumowanie}
+
+Oba podejścia prowadzą do poprawnie dopasowanych modeli autoregresyjnych, jednak różnią się charakterem uzyskanych prognoz. Model AR(5) po różnicowaniu lepiej oddaje krótkookresowe zmiany i naturalną zmienność szeregu, natomiast model AR(1) po eliminacji trendu kwadratowego zapewnia gładkie i stabilne przedłużenie długookresowej tendencji. Ostatecznie, ba modele są poprawne i dają nam dwa różne, ale równie prawdopodobne scenariusze tego, jak może zmieniać się szereg w przyszłości.
+
+\newpage
+\section{Zadanie 4}
+
+W przeprowadzonej analizie koncentrujemy się na porównaniu dokładności prognoz uzyskanych na podstawie trzech klas modeli: modeli (S)ARIMA, modeli dekompozycji deterministycznej oraz algorytmów wygładzania wykładniczego ETS. Badanie wykonujemy dla szeregu \texttt{euretail} dostępnego w pakiecie \texttt{fpp2}, który zawiera kwartalne wartości indeksu handlu detalicznego dla strefy euro. Naszym celem jest ocena, które podejście prognostyczne zapewnia najlepszą jakość prognoz krótkookresowych, a także zrozumienie, w jaki sposób poszczególne modele radzą sobie z trendem i sezonowością obecnymi w danych.
+W ramach pracy dzielimy szereg na część uczącą i testową, identyfikujemy niezbędne przekształcenia wstępne, dopasowujemy modele ARIMA, TSLM oraz ETS, a następnie poddajemy je diagnostyce. Po wyznaczeniu prognoz na horyzont testowy porównujemy ich dokładność z wykorzystaniem standardowych miar błędu oraz metod referencyjnych, co pozwala nam ocenić, które podejście najlepiej odwzorowuje dynamikę badanego szeregu.
+
+\subsection{Podział danych na część uczącą i testową}
+W pierwszym etapie analizy dzielimy dostępny szereg czasowy na część uczącą oraz część testową. Pozostawiamy w zbiorze testowym dwanaście ostatnich obserwacji, co odpowiada trzem latom danych kwartalnych. Część ucząca obejmuje obserwacje do końca 2008 roku, natomiast część testowa rozpoczyna się w pierwszym kwartale 2009 roku i kończy w czwartym kwartale 2011 roku. Taki podział pozwala nam ocenić jakość prognoz krótkookresowych oraz porównać skuteczność różnych klas modeli na danych, które nie były wykorzystywane podczas estymacji parametrów. W dalszej części pracy wykorzystujemy horyzont prognozy równy liczbie obserwacji w zbiorze testowym, czyli $h = 12$.
+```{r, a, echo = TRUE ,message = FALSE, warning = FALSE}
+data(euretail)
+# podział danych na część uczącą i testową
+euretail.learn <- window(euretail, end = c(2008, 4)) 
+euretail.test <- window(euretail, start = c(2009, 1))
+h <- length(euretail.test)
+```
+\subsection{Przekształcenia wstępne i różnicowanie}
+W kolejnym etapie analizy oceniamy, jakie przekształcenia są niezbędne, aby przygotować dane do modelowania. 
+
+```{r, wykresszeregu, echo = FALSE , message = FALSE, warning = FALSE, fig.pos="H", fig.width=5, fig.height=3, fig.align='center', fig.cap  = "\\label{fig:SzeregCzescUczaca}Wykres szeregu czasowego w części uczącej"}
+autoplot(euretail.learn) +
+  geom_line(colour = 'lightblue')+
+  ylab("Sprzedaż detaliczna") +
+  xlab("Rok") +
+  theme_minimal()
+```
+W pierwszej kolejności przedstawiamy wykres szeregu w części uczącej (rys. \ref{fig:SzeregCzescUczaca}), co pozwala nam zauważyć wyraźny trend wzrostowy oraz sezonowość kwartalną.
+
+Następnie sprawdzamy, czy zastosowanie transformacji Boxa-Coxa mogłoby poprawić stabilność wariancji. Funkcja sugeruje wartość $\lambda = 2$, dlatego wykonujemy transformację jedynie w celu oceny jej wpływu na kształt szeregu. 
+```{r, boxcox, echo = FALSE ,message = FALSE, warning = FALSE, fig.pos="H", fig.width=5, fig.height=3, fig.align='center', fig.cap  = "\\label{fig:BoxCox2}Wykres szeregu czasowego po zastosowaniu transformacji Boxa-Coxa"}
+#BoxCox.lambda(euretail.learn, "loglik")  # 2
+euretail.learn.bc <- BoxCox(euretail.learn, lambda = 2)
+autoplot(euretail.learn.bc) +
+  geom_line(colour = 'lightblue')+
+  ylab("Sprzedaż detaliczna") +
+  xlab("Rok") +
+  theme_minimal()
+```
+Wizualna analiza (rys. \ref{fig:BoxCox2}) pokazuje jednak, że transformacja nie poprawia istotnie własności danych i nie wpływa na decyzje dotyczące różnicowania, dlatego nie wykorzystujemy jej w dalszym modelowaniu.
+
+Kolejnym krokiem jest identyfikacja niezbędnych różnicowań. Funkcje \texttt{ndiffs} oraz \texttt{nsdiffs} wskazują konieczność zastosowania jednego różnicowania niesezonowego oraz jednego różnicowania sezonowego. Wykonujemy więc różnicowanie z opóźnieniem czterech okresów, a następnie różnicowanie pierwszego rzędu. Otrzymany szereg analizujemy za pomocą wykresów ACF i PACF, co pozwala nam ocenić, czy dodatkowe różnicowanie jest potrzebne. Wyniki wskazują, że kolejne różnicowanie prowadziłoby do nadmiernego przekształcenia szeregu, dlatego przyjmujemy, że właściwym przygotowaniem danych jest zastosowanie jednego różnicowania sezonowego oraz jednego różnicowania niesezonowego.
+```{r, roznicowanie, echo = TRUE ,message = FALSE, warning = FALSE}
+#ndiffs(euretail.learn)  # 1
+#nsdiffs(euretail.learn) # 1
+# dane [euretail.learn] po zróżnicowaniu
+euretail.learn.4 <- diff(euretail.learn, lag=4)
+euretail.learn.4.1 <- diff(euretail.learn.4, lag=1)
+euretail.learn.4.1.1 <- diff(euretail.learn.4.1, lag=1)
+#mean(euretail.learn.4.1)
+```
+
+```{r, wykres4.1, echo = FALSE ,message = FALSE, warning = FALSE,fig.pos="H", fig.width=6, fig.height=5, fig.align='center', fig.cap = "\\label{fig:Roznicowanie4.1}Wykres szeregu po zastosowaniu różnicowania sezonowego i niesezonowego wraz z ACF i PACF."}
+ggtsdisplay(euretail.learn.4.1,
+            theme = theme_minimal())
+```
+Wykres przedstawiony na rys. \ref{fig:Roznicowanie4.1} zawiera szereg po zastosowaniu różnicowania sezonowego i niesezonowego. W górnym panelu nie obserwujemy już ani trendu, ani regularnej sezonowości, co potwierdza, że wykonane przekształcenia skutecznie usuwają główne komponenty deterministyczne. Jednocześnie wartości szeregu pozostają nieregularne i oscylują wokół poziomu bliskiego zeru, co jest charakterystyczne dla procesów stacjonarnych. Analiza wykresów ACF i PACF nie prowadzi jednak do jednoznacznej identyfikacji prostego modelu AR lub MA. Zauważamy wyraźne odbicie dla opóźnienia równego czterem okresom, co jest zgodne z kwartalną sezonowością szeregu, lecz ani ACF, ani PACF nie wykazują szybkiego zaniku wartości. Taka struktura sugeruje możliwość występowania sezonowego składnika typu AR(1) lub MA(1) przy opóźnieniu czterech okresów, jednak sama analiza autokorelacji nie pozwala na jednoznaczny wybór konkretnej specyfikacji. W związku z tym traktujemy identyfikację na podstawie ACF i PACF jako etap wstępny i w dalszej części porównujemy kilka konkurencyjnych modeli ARIMA, wspierając się również wynikami procedury \texttt{auto.arima} oraz diagnostyką reszt. Dodatkowo sprawdzamy, czy w modelu należy uwzględnić dryf. Średnia szeregu po różnicowaniu wynosi około $-0.038$, a wprowadzenie składnika dryfu nie poprawia jakości dopasowania ani nie zmienia struktury modelu. W związku z tym rezygnujemy z jego użycia.
+
+\subsubsection*{Identyfikacja modeli AR(p) oraz MA(q) oraz SARIMA}
+W dalszej części analizy dopasowujemy zestaw prostych modeli niesezonowych oraz sezonowych, które pełnią rolę punktu odniesienia dla późniejszych, bardziej złożonych modeli SARIMA. 
+W pierwszej kolejności rozważamy podstawowy model różnicowy SARIMA(0,1,0)(0,1,0)$_4$, a następnie modele niesezonowe AR(1) oraz MA(1) z jednym różnicowaniem. Uzupełnieniem tej grupy są modele z komponentem sezonowym, w tym model z sezonowym składnikiem MA(1) oraz bardziej rozbudowane modele AR(4) i MA(4), które pozwalają ocenić, czy w danych występują dłuższe zależności autoregresyjne lub średniej ruchomej.
+
+Dodatkowo dopasowujemy modele automatyczne przy użyciu funkcji \texttt{auto.arima}, czyli model minimalizujący BIC oraz model domyślny, który optymalizuje AICc przy pełnym przeszukiwaniu przestrzeni parametrów. 
+Modele te traktujemy jako uzupełnienie analizy, pozwalają sprawdzić, czy preferowana specyfikacja jest stabilna względem różnych kryteriów penalizacji złożoności, jednak nie stanowią jedynej podstawy wyboru końcowego modelu.
+
+```{r, modele, echo = FALSE ,message = FALSE, warning = FALSE}
+m0 <- Arima(euretail.learn,
+                  order = c(0, 1, 0),
+                  seasonal = c(0, 1, 0)) 
+m1 <- Arima(euretail.learn,
+            order = c(1, 1, 0),
+            seasonal = c(0, 1, 0))
+
+m2 <- Arima(euretail.learn,
+            order = c(0, 1, 1),
+            seasonal = c(0, 1, 0))
+
+m3 <- Arima(euretail.learn,
+            order = c(0, 1, 0),
+            seasonal = c(0, 1, 1))
+
+m.ar4 <- Arima(euretail.learn,
+               order = c(4, 1, 0),
+               seasonal = c(0, 1, 0))
+m.ma4 <- Arima(euretail.learn,
+               order = c(0, 1, 4),
+               seasonal = c(0, 1, 0))
+
+m.auto <- auto.arima(euretail.learn,
+                     stepwise = FALSE,
+                     approximation = FALSE)
+
+model.auto.aic <- auto.arima(euretail.learn, 
+                              stepwise = FALSE, 
+                              approximation = FALSE, ic = "aicc") 
+
+model.auto.bic <- auto.arima(euretail.learn,
+                             stepwise = FALSE,
+                             approximation = FALSE, ic = "bic") 
+```
+\subsubsection*{Diagnostyka reszt i ocena istotności parametrów modeli SARIMA}
+Analiza diagnostyczna reszt przeprowadzona za pomocą funkcji \texttt{checkresiduals} pozwala ocenić, które modele ARIMA poprawnie odwzorowują strukturę danych. 
+W szczególności korzystamy z testu statystycznego Ljunga-Boxa, który bada obecność autokorelacji w resztach modelu. 
+Dla każdego dopasowanego modelu porównujemy uzyskane wartości $p$-value: 
+wysokie $p$-value ($p > 0.05$) wskazuje na brak istotnej autokorelacji, co oznacza, że reszty można traktować jako biały szum, natomiast niskie $p$-value sugeruje, że model nie w pełni uchwycił strukturę zależności w danych. 
+Wyniki testu stanowią podstawę do oceny jakości dopasowania oraz wyboru modeli o poprawnej diagnostyce reszt.
+
+```{r, porownaniePValue, echo = FALSE ,message = FALSE, warning = FALSE, results='hide'}
+lb_pvalue <- function(model_obj) {
+  test_result <- checkresiduals(model_obj, plot = FALSE)
+  return(test_result$p.value)
+}
+modele_arima <- list(
+  "SARIMA(0,1,0)(0,1,0)$_4$" = m0,
+  "AR(1) z d=1"             = m1,
+  "MA(1) z d=1"             = m2,
+  "Sezonowy MA(1)"          = m3,
+  "AR(4) z d=1"             = m.ar4,
+  "MA(4) z d=1"             = m.ma4,
+  "auto.arima(AICc)"       = model.auto.aic,
+  "auto.arima(BIC)"        = model.auto.bic,
+  "auto.arima"              = m.auto
+)
+
+diag_table_arima <- data.frame(
+  Model = names(modele_arima),
+  p_value = sapply(modele_arima, lb_pvalue),
+  row.names = NULL
+)
+diag_table_arima$Decyzja <- ifelse(
+  diag_table_arima$p_value > 0.05,
+  "Reszty w porządku (Biały szum)",
+  "Korelacja w resztach"
+)
+colnames(diag_table_arima) <- c("Model", "p-value", "Decyzja")
+```
+
+```{r, TabelaporownaniePValue, echo = FALSE ,message = FALSE, warning = FALSE}
+kable(
+  diag_table_arima,
+  format = "latex",
+  booktabs = TRUE,
+  escape = FALSE,
+  caption = "Diagnostyka reszt modeli ARIMA (Test Ljunga–Boxa z checkresiduals)\\label{tab:arimaDiag}"
+) %>%
+  kable_styling(latex_options = c("hold_position"))
+```
+Na podstawie wykresów diagnostycznych (rys. \ref{fig:M3}) oraz wyników testów Ljunga-Boxa (tabela \ref{tab:arimaDiag}) możemy ocenić, które modele ARIMA poprawnie odwzorowują strukturę danych. 
+Najprostszy model różnicowy SARIMA(0,1,0)(0,1,0)$_4$ charakteryzuje się niską wartością $p$ ($p \approx 0.0083$), co wskazuje na istotną autokorelację reszt i brak poprawnej diagnostyki. Podobnie modele niesezonowe AR(1) z jednym różnicowaniem ($p \approx 0.0017$) oraz MA(1) z jednym różnicowaniem ($p \approx 0.0023$) nie uchwyciły struktury zależności obecnej w szeregu. Modele te nie spełniają podstawowego założenia o białym szumie i zostają wyeliminowane z dalszej analizy.
+```{r, echo=FALSE, message=FALSE, warning=FALSE, fig.pos="H", fig.width=6, fig.height=4, fig.align='center', fig.cap="Diagnostyka reszt dla modelu $\\text{ARIMA}(0,1,0)(0,1,1)_4$\\label{fig:M3}"}
+ggtsdisplay(residuals(m3),
+            theme = theme_minimal())
+```
+```{r, echo=FALSE, message=FALSE, warning=FALSE, fig.pos="H", fig.width=6, fig.height=4, fig.align='center', fig.cap="Diagnostyka reszt o modelu AR(4)\\label{fig:AR4}"}
+ggtsdisplay(residuals(m.ar4),
+            theme = theme_minimal())
+```
+
+```{r, echo=FALSE, message=FALSE, warning=FALSE, fig.pos="H", fig.width=6, fig.height=4, fig.align='center', fig.cap="Diagnostyka reszt dla modelu MA(4)\\label{fig:MA4}"}
+ggtsdisplay(residuals(m.ma4),
+            theme = theme_minimal())
+```
+
+```{r, echo=FALSE, message=FALSE, warning=FALSE, fig.pos="H", fig.width=6, fig.height=4, fig.align='center', fig.cap="Diagnostyka reszt dla modelu ARIMA wybranego automatycznie\\label{fig:Auto}"}
+ggtsdisplay(residuals(m.auto),
+            theme = theme_minimal())
+```
+
+```{r, echo=FALSE, message=FALSE, warning=FALSE, fig.pos="H", fig.width=6, fig.height=4, fig.align='center', fig.cap="Diagnostyka reszt dla modelu ARIMA wybranego automatycznie na podstawie kryterium BIC\\label{fig:AutoBic}"}
+ggtsdisplay(residuals(model.auto.bic),
+            theme = theme_minimal())
+```
+Znacznie lepsze wyniki uzyskują modele z komponentem sezonowym lub wyższym rzędem. Model SARIMA(0,1,0)(0,1,1)$_4$ (rys. \ref{fig:M3}), zawierający sezonowy składnik MA(1), osiąga wartość $p$ równą około 0.3775, co oznacza brak podstaw do odrzucenia hipotezy o braku autokorelacji. Reszty tego modelu zachowują się jak biały szum, a sezonowy składnik MA(1) poprawnie odwzorowuje kwartalną strukturę danych. Modele AR(4) z jednym różnicowaniem ($p \approx 0.2426$) oraz MA(4) z jednym różnicowaniem ($p \approx 0.3884$) również spełniają założenia diagnostyczne. Wskazuje to, że uwzględnienie dłuższych opóźnień poprawia odwzorowanie dynamiki szeregu, choć diagnostycznie modele te wypadają słabiej niż model sezonowy MA(1) oraz modele automatyczne.
+Najlepsze wyniki uzyskują modele dopasowane automatycznie. 
+Model SARIMA(1,0,3)(0,1,1)$_4$, wybrany przez funkcję \texttt{auto.arima} według kryterium AICc (rys. \ref{fig:Auto}), osiąga najwyższą wartość p spośród wszystkich analizowanych modeli ($p \approx 0.7338$), co świadczy o bardzo dobrej diagnostyce reszt i braku jakichkolwiek oznak autokorelacji. 
+Model wybrany według kryterium BIC, SARIMA(1,0,0)(1,1,0)$_4$ (rys. \ref{fig:AutoBic}), również spełnia założenia diagnostyczne ($p \approx 0.2053$), choć jego dopasowanie jest słabsze niż w przypadku modelu opartego na AIC. Warto zauważyć, że model wybrany automatycznie według kryterium AICc okazał się identyczny jak model wybrany według AIC, dlatego nie jest on rozpatrywany jako osobna specyfikacja.
+
+Podsumowując, spośród wszystkich dopasowanych modeli najlepszą diagnostykę reszt uzyskują modele SARIMA(0,1,0)(0,1,1)$_4$ oraz SARIMA(1,0,3)(0,1,1)$_4$, przy czym model automatyczny minimalizujący AICc charakteryzuje się najwyższą wartością p i najbardziej poprawną strukturą reszt. 
+Modele AR(4) i MA(4) również spełniają założenia diagnostyczne, natomiast modele niesezonowe oraz podstawowy model różnicowy nie odwzorowują poprawnie struktury danych.
+\subsubsection*{Ocena względem kryterium informacyjnych}
+W celu porównania jakości dopasowania konkurencyjnych modeli zestawiamy wartości kryteriów informacyjnych AICc oraz BIC. Kryteria te pozwalają ocenić kompromis między dopasowaniem modelu a jego złożonością. 
+```{r, tabelaAICcBIC, results='asis', echo=FALSE, message=FALSE, warning=FALSE}
+models <- list(
+  "SARIMA(0,1,0)(0,1,1)$_4$" = m3,
+  "AR(4)"                   = m.ar4,
+  "MA(4)"                  = m.ma4,
+  "auto.arima"             = m.auto,
+  "auto.arima(BIC)"       = model.auto.bic
+)
+aic_table <- data.frame(
+  Model = names(models),
+  AICc  = sapply(models, function(m) m$aicc),
+  BIC   = sapply(models, function(m) m$bic),
+  row.names = NULL
+)
+kable(
+  aic_table,
+  format = "latex",
+  booktabs = TRUE,
+  escape = FALSE,
+  caption = "Porównanie wartości AICc i BIC dla wybranych modeli ARIMA\\label{tab:ARIMAaiccbic}",
+) %>%
+  kable_styling(latex_options = c("hold_position"))
+
+```
+Na podstawie wartości kryteriów informacyjnych przedstawionych w tabeli \ref{tab:ARIMAaiccbic} można zauważyć, że najniższą wartość AICc uzyskuje model ARIMA(0,1,0)(0,1,1)$_4$ (AICc $\approx 60.76$), co wskazuje, że spośród wszystkich porównywanych specyfikacji jest on najlepiej dopasowany do danych pod względem kryterium AICc. Model MA(4) osiąga drugą najniższą wartość AICc (AICc $\approx 62.95$), co sugeruje, że uwzględnienie dłuższej średniej ruchomej również poprawia dopasowanie. Pod względem kryterium BIC, najlepszy wynik uzyskuje model ARIMA(0,1,0)(0,1,1)$_4$ (BIC $\approx 64.19$). 
+Model wybrany automatycznie według BIC, osiąga wartość BIC równą około 74.98, co jest wynikiem wyraźnie słabszym niż w przypadku modelu MA(4). 
+Z kolei model automatyczny minimalizujący AICc, ARIMA(1,0,3)(0,1,1)$_4$, uzyskuje umiarkowane wartości obu kryteriów, jednak nie przewyższa modelu ARIMA(0,1,0)(0,1,1)$_4$.
+
+Podsumowując, zarówno według AICc, jak i BIC, najlepszym modelem spośród analizowanych jest ARIMA(0,1,0)(0,1,1)$_4$, co potwierdza, że sezonowy składnik MA(1) stanowi kluczowy element poprawnego odwzorowania struktury danych. 
+Model AR(4) wypada słabiej pod względem obu kryteriów, natomiast modele automatyczne nie przewyższają jakości dopasowania modelu sezonowego MA(1), mimo większej liczby parametrów.
+
+\subsubsection{Istotności współczynników}
+W kolejnym etapie analizy oceniamy istotność parametrów w modelach, które przeszły wcześniejszą selekcję diagnostyczną. W tym celu wykorzystujemy testy współczynników (\texttt{coeftest}), które pozwalają sprawdzić, czy poszczególne składniki AR, MA oraz sezonowe są statystycznie istotne i rzeczywiście potrzebne do opisu dynamiki szeregu. Wyniki testów dla modeli SARIMA(0,1,0)(0,1,1)$_4$, SARIMA(1,0,3)(0,1,1)$_4$ oraz SARIMA(1,0,0)(1,1,0)$_4$ przedstawiono poniżej.
+
+
+\textbf{Model SARIMA(0,1,0)(0,1,1)$_4$}
+```{r, coeftest1, echo=FALSE, message=FALSE, warning=FALSE}
+coeftest(m3)
+```
+\textbf{Model auto.arima}
+```{r, coeftest2, echo=FALSE, message=FALSE, warning=FALSE}
+coeftest(m.auto)
+```
+\textbf{Model auto.arima(BIC)}
+```{r, coeftest3, echo=FALSE, message=FALSE, warning=FALSE}
+coeftest(model.auto.bic)
+```
+\textbf{Model AR(4)}
+```{r, coeftest4, echo=FALSE, message=FALSE, warning=FALSE}
+coeftest(m.ar4)
+```
+\textbf{Model MA(4)}
+```{r, coeftest5, echo=FALSE, message=FALSE, warning=FALSE}
+coeftest(m.ma4)
+```
+W modelu SARMIA(0,1,0)(0,1,1)$_4$ jedynym parametrem jest sezonowy składnik MA(1), który okazuje się bardzo silnie istotny statystycznie.
+
+Model automatyczny, SARMIA(1,0,3)(0,1,1)$_4$, zawiera zarówno składnik autoregresyjny, jak i trzy składniki MA oraz sezonowy MA(1). Współczynnik \texttt{ar1} jest bardzo silnie istotny, natomiast spośród składników MA jedynie \texttt{ma3} osiąga istotność statystyczną. Sezonowy parametr \texttt{sma1} ponownie jest wysoce istotny, co potwierdza dominującą rolę sezonowości. Model ten jest bogatszy parametrycznie, lecz większość kluczowych współczynników pozostaje istotna.
+
+Model wybrany automatycznie według kryterium BIC, SARMIA(1,0,0)(1,1,0)$_4$, jest znacznie prostszy i zawiera jedynie dwa parametry: niesezonowy AR(1) oraz sezonowy AR(1). Oba współczynniki są bardzo silnie istotne statystycznie, co wskazuje, że zarówno krótkookresowa autoregresja, jak i sezonowy efekt AR są niezbędne do poprawnego odwzorowania dynamiki szeregu. Model ten jest oszczędny, a jednocześnie dobrze identyfikuje najważniejsze zależności.
+
+W modelu AR(4) z jednym różnicowaniem jedynie współczynnik przy opóźnieniu czwartego rzędu jest istotny statystycznie, podczas gdy pozostałe parametry nie osiągają istotności. Oznacza to, że jedyną znaczącą zależnością jest efekt lagów sezonowych, co jest zgodne z kwartalną strukturą danych. Model ten zachowuje się więc jak model sezonowy, mimo że formalnie nie zawiera składnika sezonowego.
+
+W modelu MA(4) istotne okazują się dwa współczynniki: \texttt{ma3} oraz \texttt{ma4}. Pierwszy z nich wskazuje na krótkookresową zależność w składniku błędu, natomiast drugi potwierdza obecność silnego efektu sezonowego. Parametry \texttt{ma1} i \texttt{ma2} nie są istotne, co sugeruje, że struktura błędu jest zdominowana przez zależności na lagach 3 i 4.
+
+Podsumowując, wszystkie modele sezonowe ,zarówno te z komponentem MA(1), jak i AR(1), wykazują bardzo silną istotność parametrów sezonowych, co potwierdza wyraźną kwartalną strukturę szeregu. Modele AR(4) i MA(4) również wskazują na istotność lagów czwartego rzędu, natomiast modele niesezonowe o niższych rzędach nie odwzorowują poprawnie zależności obecnych w danych.
+
+Na podstawie analizy diagnostycznej reszt, istotności współczynników oraz wartości kryteriów informacyjnych wybrano dwa modele, które najlepiej opisują dynamikę szeregu. Pierwszym z nich jest model ARIMA(0,1,0)(0,1,1)$_4$, charakteryzujący się najniższą wartością AICc, pełną istotnością parametrów oraz prostą i stabilną strukturą. Drugim modelem jest ARIMA(1,0,3)(0,1,1)$_4$, który uzyskał najwyższą wartość $p$ w teście Ljunga-Boxa, co świadczy o bardzo dobrej diagnostyce reszt, oraz zawiera istotne składniki autoregresyjne i średniej ruchomej. Modele te stanowią najbardziej uzasadnione i konkurencyjne specyfikacje do dalszej analizy i porównania prognoz.
+
+\subsubsection*{Identyfikacja modeli dekompozycji \texttt{tslm()}}
+W ramach analizy modeli dekompozycji wykorzystujemy funkcję \texttt{tslm()}, która umożliwia estymację modeli liniowych opartych na trendzie oraz składnikach sezonowych. Modele tego typu stanowią klasyczne podejście do opisu struktury szeregu czasowego, pozwalając na wyodrębnienie deterministycznych komponentów i ocenę ich wpływu na zmienność danych. W celu oceny adekwatności poszczególnych specyfikacji analizujemy trzy modele: model z trendem liniowym, model z trendem i sezonowością oraz model rozszerzony o składnik kwadratowy trendu. Każdy z nich poddawany jest diagnostyce reszt za pomocą funkcji \texttt{checkresiduals()}, co pozwala ocenić, czy przyjęta struktura deterministyczna jest wystarczająca do uchwycenia zależności czasowych obecnych w szeregu. W kolejnych krokach porównujemy również wartości współczynnika determinacji $R^2$ oraz analizujemy wpływ transformacji Box-Cox na jakość dopasowania modeli.
+
+```{r, trendliniowy, echo=FALSE, message=FALSE, warning=FALSE, fig.pos="H", fig.width=6, fig.height=4, fig.align='center', fig.cap="\\label{fig:trendLiniowy}Diagnostyka reszt dla modelu \\texttt{tslm()} z trendem liniowym"}
+model.tslm.0 <- tslm(euretail.learn ~ trend)
+#checkresiduals(model.tslm.1)
+ggtsdisplay(residuals(model.tslm.0),
+            theme = theme_minimal())
+```
+
+```{r, sezonowy, echo=FALSE, message=FALSE, warning=FALSE, fig.pos="H", fig.width=6, fig.height=4, fig.align='center', fig.cap="\\label{fig:trendSezonowy}Diagnostyka reszt dla modelu \\texttt{tslm()} z trendem i sezonowością"}
+model.tslm.1 <- tslm(euretail.learn ~ season + trend)
+#checkresiduals(model.tslm.1)
+ggtsdisplay(residuals(model.tslm.1),
+            theme = theme_minimal())
+```
+
+```{r, trendkwadratowy, echo=FALSE, message=FALSE, warning=FALSE, fig.pos="H", fig.width=6, fig.height=4, fig.align='center', fig.cap="\\label{fig:trendKwadratowy}Diagnostyka reszt dla modelu \\texttt{tslm()} z trendem, sezonowością i składnikiem kwadratowym trendu"}
+model.tslm.2 <- tslm(euretail.learn ~ season + trend + I(trend^2))
+#checkresiduals(model.tslm.2)
+ggtsdisplay(residuals(model.tslm.2),
+            theme = theme_minimal())
+```
+Wyniki diagnostyki reszt dla modelu z trendem liniowym, przedstawione na rysunku \ref{fig:trendLiniowy}, wskazują, że reszty nie zachowują się jak biały szum. Na wykresie ACF widoczne są istotne autokorelacje na kilku opóźnieniach, co sugeruje, że model nie uchwycił pełnej struktury zależności czasowych obecnych w danych. Wykres szeregu reszt ujawnia ponadto wyraźne, uporządkowane wahania, które nie powinny występować w poprawnie wyspecyfikowanym modelu liniowym. Dodatkowo wartości na wykresie PACF mieszczą się co prawda w granicach istotności, jednak dla wszystkich modeli obserwujemy wyraźnie istotne opóźnienie h=1, a ponadto widoczne są regularne, sezonowe wahania wartości PACF. Formalny test Breuscha–Godfreya dodatkowo potwierdza te obserwacje. Niskie $p$-value jednoznacznie wskazują na odrzucenie hipotezy zerowej o braku autokorelacji reszt. Oznacza to, że model z trendem liniowym jest niewystarczający do opisania dynamiki szeregu i wymaga rozszerzenia o dodatkowe komponenty, takie jak sezonowość lub nieliniowy trend.
+
+Analiza wykresów diagnostycznych zamieszczonych na rysunku \ref{fig:trendSezonowy} sugeruje obecność uporządkowanych zależności czasowych w resztach modelu z trendem i sezonowością. Wykres ACF ujawnia istotne autokorelacje na kilku opóźnieniach, co wskazuje, że przyjęta specyfikacja deterministyczna nie wyjaśnia w pełni struktury zależności w danych. Podobnie jak w przypadku modelu z samym trendem, wartości PACF pozostają w granicach istotności, lecz widoczne jest istotne opóźnienie h=1 oraz regularne, sezonowe oscylacje charakterystyczne dla danych kwartalnych. Dodatkowo wartość $p$ jest zdecydowanie poniżej standardowych poziomów istotności i dostarcza silnych dowodów przeciwko hipotezie zerowej o braku autokorelacji reszt.
+
+Wnioski dotyczące diagnostyki reszt przedstawionej na rysunku \ref{fig:trendKwadratowy} oraz wyniku testu Breuscha–Godfreya wskazują, że nawet rozszerzenie modelu o składnik kwadratowy trendu nie eliminuje problemów z autokorelacją reszt. Na wykresach diagnostycznych widoczne są uporządkowane wahania reszt, które nie powinny występować w poprawnie wyspecyfikowanym modelu deterministycznego trendu. W szczególności wykres ACF ujawnia istotne wartości autokorelacji na kilku opóźnieniach, co sugeruje, że model nadal nie uchwycił pełnej struktury dynamicznej szeregu. Wartości PACF, choć mieszczą się w przedziałach istotności, ponownie wskazują na istotne opóźnienie h=1. Tak samo jak poprzednio, uzyskane $p$ jest znacznie poniżej standardowych poziomów istotności, co prowadzi do jednoznacznego odrzucenia hipotezy zerowej o braku autokorelacji reszt. Oznacza to, że mimo wprowadzenia nieliniowego trendu model pozostaje niewystarczający do poprawnego opisania zależności czasowych.
+```{r, tabelaR2, results='asis', echo=FALSE, message=FALSE, warning=FALSE}
+r2_values <- data.frame(
+  Model = c("tslm0", "tslm1", "tslm2"),
+  "$R^2$" = c(
+    summary(model.tslm.0)$r.squared,
+    summary(model.tslm.1)$r.squared,
+    summary(model.tslm.2)$r.squared
+  )
+)
+kable(
+  r2_values,
+  col.names = c("Model", "$R^2$"),
+  caption="\\label{tab:tslmr2}Porównanie współczynnika $R^2$ dla modeli \\texttt{tslm}",
+  escape = FALSE
+)
+```
+Wyniki przedstawione w tabeli \ref{tab:tslmr2} wskazują, że różnice pomiędzy analizowanymi modelami \texttt{tslm()} są stosunkowo niewielkie. Najprostszy model z trendem liniowym osiąga współczynnik determinacji $R^2 = 0.9608$, natomiast uwzględnienie sezonowości prowadzi jedynie do niewielkiej poprawy, podnosząc wartość $R^2$ do 0.9626. Uwzględnienie sezonowości prowadzi jedynie do marginalnej poprawy dopasowania względem modelu z samym trendem liniowym, natomiast najwyższą wartość współczynnika determinacji uzyskano dla modelu rozszerzonego o składnik kwadratowy trendu ($R^2 = 0.9797$). Dodatkowo, przeprowadzona analiza modeli z transformacją Box-Cox przy $\lambda = 2$ nie przyniosła istotnych korzyści, poprawa była jedynie symboliczna, a w przypadku modelu \texttt{tslm2} wersja bez transformacji osiągnęła nawet nieco wyższe $R^2$. Oznacza to, że transformacja Box-Cox nie wpływa w sposób znaczący na dopasowanie modeli deterministycznych dla analizowanego szeregu. W analizie nie umieszczono wyników modeli z transformacją Box-Cox, ponieważ zgodnie z przyjętymi założeniami nie stosujemy tego typu przekształceń w dalszej części pracy.
+
+Pomimo bardzo wysokich wartości współczynnika determinacji $R^2$, modele deterministyczne \texttt{tslm()} nie generują reszt o charakterze białego szumu. Wysokie $R^2$ oznacza jedynie dobre dopasowanie poziomu i trendu szeregu, lecz nie gwarantuje uchwycenia jego struktury dynamicznej. Analizowany szereg zawiera wyraźne zależności czasowe i sezonowe, których nie można opisać samym trendem, nawet po dodaniu sezonowości czy składnika kwadratowego. W konsekwencji reszty pozostają skorelowane, a testy diagnostyczne jednoznacznie odrzucają hipotezę o braku autokorelacji.
+
+\subsubsection*{Identyfikacja modeli algorytmów wygładzania wykładniczego}
+W ramach identyfikacji modeli algorytmów wygładzania wykładniczego przeanalizowano kolejno proste wygładzanie wykładnicze (SES), model Holta z trendem liniowym oraz model Holta z tłumieniem trendu. Wstępna diagnostyka reszt wykazała jednak, że wszystkie trzy modele charakteryzują się wyraźnymi odstępstwami od założeń poprawnego modelowania. W szczególności wykresy ACF ujawniały istotne autokorelacje na kolejnych opóźnieniach, co sugerowało obecność nieuchwyconej sezonowości, a część wartości przekraczała granice istotności. Dodatkowo uzyskane wartości $p$ w testach diagnostycznych były bardzo niskie, co jednoznacznie wskazuje na odrzucenie hipotezy o braku autokorelacji reszt. Z tego względu modele SES, Holta oraz Holta z tłumieniem trendu nie zostały uwzględnione w dalszej analizie.
+```{r,echo=FALSE, message=FALSE, warning=FALSE}
+# SES – proste wygładzanie wykładnicze
+model.ses <- ses(euretail.learn, h = h, initial = "simple")
+#checkresiduals(model.ses)
+
+# Holt – trend liniowy
+model.holt <- holt(euretail.learn, h = h)
+#checkresiduals(model.holt)
+
+# Holt z tłumieniem trendu
+model.holt.damped <- holt(euretail.learn, h = h, damped = TRUE)
+#checkresiduals(model.holt)
+```
+
+```{r,echo=FALSE, message=FALSE, warning=FALSE, fig.pos="H", fig.width=6, fig.height=4, fig.align='center',fig.cap="\\label{fig:HoltWintersA}Diagnostyka reszt dla modelu Holt-Winters z sezonowością addytywną"} 
+# Holt–Winters – sezonowość addytywna
+model.hw.add <- hw(euretail.learn, seasonal = "additive", h=h)
+#checkresiduals(model.hw.add)
+ggtsdisplay(residuals(model.hw.add),
+            theme = theme_minimal())
+
+```
+
+
+```{r,echo=FALSE, message=FALSE, warning=FALSE, fig.pos="H", fig.width=6, fig.height=4, fig.align='center',fig.cap="\\label{fig:HoltWintersM}Diagnostyka reszt dla modelu Holt-Winters z sezonowością multiplikatywną"}
+# Holt–Winters – sezonowość multiplikatywna
+model.hw.mult <- hw(euretail.learn, seasonal = "multiplicative", h=h)
+#checkresiduals(model.hw.mult)
+ggtsdisplay(residuals(model.hw.mult),
+            theme = theme_minimal())
+```
+
+```{r,echo=FALSE, message=FALSE, warning=FALSE, fig.pos="H", fig.width=6, fig.height=4, fig.align='center', fig.cap="Diagnostyka reszt dla automatycznego modelu ETS\\label{fig:ETS}"}
+# Automatyczny model ETS
+model.ets <- ets(euretail.learn)
+#checkresiduals(model.ets)
+ggtsdisplay(residuals(model.ets),
+            theme = theme_minimal())
+```
+
+```{r, echo=FALSE, message=FALSE, warning=FALSE, fig.pos="H", fig.width=6, fig.height=4, fig.align='center', fig.cap="Diagnostyka reszt dla automatycznego modelu ETS narzuconego ręcznie \\label{fig:ETS1}"}
+# Model ETS narzucony ręcznie
+model.ets1 <- ets(euretail.learn, model = "MAM")
+#checkresiduals(model.ets1)
+ggtsdisplay(residuals(model.ets1),
+            theme = theme_minimal())
+
+```
+
+
+```{r, porownanieETS, echo=FALSE, message=FALSE, warning=FALSE, results='hide'}
+modele_ets <- list(
+  "Holt–Winters (addytywny)"        = model.hw.add,
+  "Holt–Winters (multiplikatywny)"  = model.hw.mult,
+  "ETS (automatyczny)"              = model.ets,
+  "ETS (MAM, narzucony ręcznie)"    = model.ets1
+)
+
+diag_table_ets <- data.frame(
+  Model   = names(modele_ets),
+  p_value = sapply(modele_ets, lb_pvalue),
+  row.names = NULL
+)
+
+diag_table_ets$Decyzja <- ifelse(
+  diag_table_ets$p_value > 0.05,
+  "Reszty w porządku (Biały szum)",
+  "Korelacja w resztach"
+)
+
+colnames(diag_table_ets) <- c("Model", "p-value", "Decyzja")
+```
+
+```{r, tabelaporownanieETS, echo=FALSE, message=FALSE, warning=FALSE}
+kable(
+  diag_table_ets,
+  format = "latex",
+  booktabs = TRUE,
+  escape = FALSE,
+  caption = "\\label{tab:ETSdiag}Diagnostyka reszt dla modeli Holt–Winters i ETS"
+) %>%
+  kable_styling(latex_options = c("hold_position"))
+```
+Wnioski dotyczące diagnostyki reszt przedstawionej na rysunku \ref{fig:HoltWintersA} wskazują, że model Holt-Winters z sezonowością addytywną dobrze odwzorowuje strukturę danych. Wykres szeregu reszt pokazuje oscylacje wokół zera bez wyraźnych, uporządkowanych wzorców, co sugeruje brak systematycznych błędów modelu. Wykres ACF nie ujawnia istotnych autokorelacji, gdyż wszystkie słupki mieszczą się w granicach istotności, co oznacza, że reszty nie wykazują zależności w kolejnych opóźnieniach. Podobnie wykres PACF nie wskazuje na obecność znaczących częściowych autokorelacji, wartości pozostają w przedziałach istotności, a brak wyraźnych pików sugeruje, że komponent sezonowy został poprawnie uchwycony. Wynik testu Ljunga-Boxa ($p$ = 0.7092) potwierdza te obserwacje, ponieważ wysoka wartość $p$-value nie daje podstaw do odrzucenia hipotezy zerowej o braku autokorelacji reszt. Oznacza to, że reszty zachowują się zgodnie z założeniami białego szumu, a model Holt-Winters z sezonowością addytywną można uznać za adekwatny pod względem diagnostycznym.
+
+Analiza diagnostyczna przedstawiona na rysunku \ref{fig:HoltWintersM} sugeruje, że model Holt-Winters z sezonowością multiplikatywną dobrze odwzorowuje główne cechy szeregu. Szereg reszt oscyluje wokół zera i nie wykazuje uporządkowanych, systematycznych odchyleń, które wskazywałyby na istotne braki w specyfikacji modelu. Wykres ACF nie ujawnia istotnych autokorelacji, co przemawia za brakiem zależności w kolejnych opóźnieniach. Na wykresie PACF obserwujemy pojedynczy, wyraźniejszy pik dla $h = 12$, poza tym wyjątkiem wartości częściowych autokorelacji pozostają w dopuszczalnych granicach i nie wskazują na uporczywe wzorce.
+Wynik testu Ljunga-Boxa, choć niższy od wyniku dla poprzedniego modelu ($p = 0.4768$) potwierdza brak istotnej autokorelacji reszt przy rozważanych opóźnieniach, zatem nie ma podstaw do odrzucenia hipotezy o białym szumie.
+
+Podobnie jak dla poprzednich modeli, ocena diagnostyczna zamieszczona na rysunku \ref{fig:ETS} nie ujawnia istotnych nieprawidłowości w zachowaniu reszt. Szereg reszt koncentruje się wokół zera i nie wykazuje uporządkowanych odchyleń sugerujących systematyczne błędy modelu. Zarówno wykres ACF, jak i PACF nie pokazują słupków przekraczających granice istotności w sposób wskazujący na trwałe zależności czasowe. Wynik testu Ljunga–Boxa ($p = 0.7092$) potwierdza brak istotnej autokorelacji przy rozważonych opóźnieniach, co daje podstawy do uznania reszt za zbliżone do białego szumu. 
+
+Ocena diagnostyczna przedstawiona na rysunku \ref{fig:ETS1} dla ręcznie narzuconego modelu ETS(M,Ad,M) nie ujawnia istotnych nieprawidłowości w zachowaniu reszt, szereg reszt przebiega podobnie jak u pozostałych modeli. Wykresy ACF, jak i PACF nie pokazują słupków przekraczających granice istotności. Ostatecznie wynik testu Ljunga–Boxa ($p = 0.7114$) potwierdza brak istotnej autokorelacji przy rozważanych opóźnieniach, zatem nie ma podstaw do odrzucenia hipotezy o białym szumie.
+
+\subsection{Wyznaczenie prognoz dla zbioru testowego}
+W kolejnym etapie analizy wyznaczamy prognozy dla zbioru testowego, korzystając z modeli wybranych na podstawie wcześniejszej diagnostyki reszt, istotności parametrów oraz wartości kryteriów informacyjnych.
+
+\subsubsection*{Modele SARMIA (ARMIA)}
+ W pierwszej kolejności generujemy prognozy dla dwóch najlepiej dopasowanych modeli SARMIA: prostego modelu sezonowego MA(1) oraz modelu automatycznego minimalizującego AICc. Modele te charakteryzują się poprawną strukturą reszt i stanowią najbardziej uzasadnione dynamiczne podejście prognostyczne dla analizowanego szeregu. Rozważamy również wcześniej analizowane modele AR(4) oraz MA(4).
+```{r, echo=FALSE, message=FALSE, warning=FALSE}
+forecast.m3 <- forecast::forecast(m3, h = h) 
+forecast.m.ma4<- forecast::forecast(m.ma4, h=h)
+forecast.m.ar4<- forecast::forecast(m.ar4, h=h)
+forecast.m.auto <- forecast::forecast(m.auto, h = h)
+```
+
+```{r prognozy_arima_grid, echo=FALSE, message=FALSE, warning=FALSE,fig.pos="H", fig.width=10, fig.height=6, fig.align='center', fig.cap="\\label{fig:arimaGrid}Prognozy modeli SARMIA, AR(4) i MA(4)"}
+
+p1 <- autoplot(forecast.m3) +
+  ggtitle("Prognoza: SARMIA(0,1,0)(0,1,1)[4]") +
+  autolayer(euretail.test, series = "Dane testowe") +
+  ylab("Sprzedaż detaliczna") + xlab("Rok") +
+  theme_minimal()
+
+p2 <- autoplot(forecast.m.auto) +
+  ggtitle("Prognoza: SARMIA(1,0,3)(0,1,1)[4]") +
+  autolayer(euretail.test, series = "Dane testowe") +
+  ylab("Sprzedaż detaliczna") + xlab("Rok") +
+  theme_minimal()
+
+p3 <- autoplot(forecast.m.ar4) +
+  ggtitle("Prognoza: AR(4) z d=1") +
+  autolayer(euretail.test, series = "Dane testowe") +
+  ylab("Sprzedaż detaliczna") + xlab("Rok") +
+  theme_minimal()
+
+p4 <- autoplot(forecast.m.ma4) +
+  ggtitle("Prognoza: MA(4) z d=1") +
+  autolayer(euretail.test, series = "Dane testowe") +
+  ylab("Sprzedaż detaliczna") + xlab("Rok") +
+  theme_minimal()
+
+grid.arrange(p1, p2, p3, p4, ncol = 2)
+```
+
+```{r tabela_dokladnosci_sarmia, echo=FALSE, message=FALSE, warning=FALSE}
+acc_m3      <- accuracy(forecast.m3,      euretail.test)
+acc_mauto   <- accuracy(forecast.m.auto,  euretail.test)
+acc_ar4     <- accuracy(forecast.m.ar4,   euretail.test)
+acc_ma4     <- accuracy(forecast.m.ma4,   euretail.test)
+
+accuracy_table <- data.frame(
+  Model = c(
+    "SARMIA(0,1,0)(0,1,1)$_4$",
+    "SARMIA(1,0,3)(0,1,1)$_4$",
+    "AR(4) z d=1",
+    "MA(4) z d=1"
+  ),
+  RMSE = c(
+    acc_m3["Test set","RMSE"],
+    acc_mauto["Test set","RMSE"],
+    acc_ar4["Test set","RMSE"],
+    acc_ma4["Test set","RMSE"]
+  ),
+  MAE = c(
+    acc_m3["Test set","MAE"],
+    acc_mauto["Test set","MAE"],
+    acc_ar4["Test set","MAE"],
+    acc_ma4["Test set","MAE"]
+  ),
+  MAPE = c(
+    acc_m3["Test set","MAPE"],
+    acc_mauto["Test set","MAPE"],
+    acc_ar4["Test set","MAPE"],
+    acc_ma4["Test set","MAPE"]
+  ),
+  MASE = c(
+    acc_m3["Test set","MASE"],
+    acc_mauto["Test set","MASE"],
+    acc_ar4["Test set","MASE"],
+    acc_ma4["Test set","MASE"]
+  )
+)
+kable(
+  accuracy_table,
+  format = "latex",
+  booktabs = TRUE,
+  escape = FALSE,
+  caption = "\\label{tab:accuracySARMIA}Porównanie miar dokładności prognoz dla modeli SARMIA, AR(4) i MA(4)"
+) %>%
+  kable_styling(latex_options = c("hold_position"))
+```
+Z rysunku \ref{fig:arimaGrid} zauważamy, że model SARMIA(0,1,0)(0,1,1)$_4$, mimo najniższych wartości kryteriów AICc i BIC na etapie dopasowania, poradził sobie najsłabiej w prognozowaniu. Jego predykcja przebiega wyraźnie powyżej rzeczywistych wartości, a czerwona linia danych testowych znajduje się poniżej dolnego przedziału ufności, co wskazuje na systematyczne przeszacowanie poziomu szeregu. Zdecydowaną poprawę obserwujemy dla modelu 
+automatycznego SARMIA(1,0,3)(0,1,1)$_4$, którego prognoza lepiej odzwierciedla dynamikę danych testowych. Najlepsze wyniki uzyskano jednak dla modeli AR(4) oraz MA(4). Model AR(4) generuje prognozę najbliższą rzeczywistym wartościom, 
+natomiast model MA(4) również dobrze odwzorowuje poziom szeregu, choć jego przedział ufności jest wyraźnie szerszy niż w pozostałych przypadkach, co świadczy o większej niepewności prognozy.
+
+Potwierdzeniem powyższych obserwacji jest analiza miar dokładności przedstawiona w tabeli \ref{tab:accuracySARIMA}. Zauważamy, że model SARMIA(0,1,0)(0,1,1)$_4$ charakteryzuje się zdecydowanie najwyższymi wartościami RMSE, MAE, MAPE oraz MASE, co jednoznacznie potwierdza jego najsłabsze własności prognostyczne. Model automatyczny SARMIA(1,0,3)(0,1,1)$_4$ osiąga wyraźnie lepsze wyniki, jednak najniższe błędy uzyskano dla modeli AR(4) oraz MA(4). Szczególnie model MA(4) wyróżnia się najniższymi wartościami wszystkich miar, choć jego szeroki przedział ufności wskazuje na większą niepewność prognozy. Zestawienie to w pełni koresponduje z wnioskami wyciągniętymi na podstawie rysunku \ref{fig:arimaGrid}.
+
+\subsubsection*{Modele dekompozycji \texttt{tslm()}}
+Mimo że wcześniejsza analiza wykazała białoszumowość reszt dla rozważanych modeli \texttt{tslm()}, zdecydowano się je dodatkowo przetestować pod kątem jakości prognoz. Pozwala to ocenić, czy poprawna struktura reszt przekłada się na rzeczywistą użyteczność prognostyczną oraz jak modele radzą sobie w porównaniu z innymi podejściami.
+```{r, echo=FALSE, message=FALSE, warning=FALSE}
+forecast.model.tslm0 <- forecast::forecast(model.tslm.0, h = h)
+forecast.model.tslm1 <- forecast::forecast(model.tslm.1, h = h) 
+forecast.model.tslm2 <- forecast::forecast(model.tslm.2, h = h)
+```
+
+```{r,echo=FALSE, message=FALSE, warning=FALSE, fig.pos="H", fig.width=6, fig.height=4, fig.align='center', fig.cap="\\label{fig:prognozatslm0}Prognoza modelu \\texttt{tslm0}"}
+autoplot(forecast.model.tslm0) + ggtitle(NULL)+
+  autolayer(euretail.test, series = "Dane testowe") +
+  ylab("Sprzedaż detaliczna") +
+  xlab("Rok") +
+  theme_minimal()
+```
+
+```{r, echo=FALSE, message=FALSE, warning=FALSE, fig.pos="H", fig.width=6, fig.height=4, fig.align='center', fig.cap="\\label{fig:prognozatslm1}Prognoza modelu \\texttt{tslm1}"}
+autoplot(forecast.model.tslm1) + ggtitle(NULL)+
+  autolayer(euretail.test, series = "Dane testowe") +
+  ylab("Sprzedaż detaliczna") +
+  xlab("Rok") +
+  theme_minimal()
+```
+
+```{r,echo=FALSE,message=FALSE, warning=FALSE, fig.pos="H", fig.width=6, fig.height=4, fig.align='center', fig.cap="\\label{fig:prognozatslm2}Prognoza modelu \\texttt{tslm2}"}
+autoplot(forecast.model.tslm2) + ggtitle(NULL)+
+  autolayer(euretail.test, series = "Dane testowe") +
+  ylab("Sprzedaż detaliczna") +
+  xlab("Rok") +
+  theme_minimal()
+
+```
+
+```{r tabela_dokladnosci_tslm, echo=FALSE, message=FALSE, warning=FALSE}
+acc_tslm0 <- accuracy(forecast.model.tslm0, euretail.test)
+acc_tslm1 <- accuracy(forecast.model.tslm1, euretail.test)
+acc_tslm2 <- accuracy(forecast.model.tslm2, euretail.test)
+accuracy_tslm <- data.frame(
+  Model = c(
+    "Trend liniowy",
+    "Trend + sezonowość",
+    "Trend + sezonowość + trend kwadratowy"
+  ),
+  RMSE = c(
+    acc_tslm0["Test set","RMSE"],
+    acc_tslm1["Test set","RMSE"],
+    acc_tslm2["Test set","RMSE"]
+  ),
+  MAE = c(
+    acc_tslm0["Test set","MAE"],
+    acc_tslm1["Test set","MAE"],
+    acc_tslm2["Test set","MAE"]
+  ),
+  MAPE = c(
+    acc_tslm0["Test set","MAPE"],
+    acc_tslm1["Test set","MAPE"],
+    acc_tslm2["Test set","MAPE"]
+  ),
+  MASE = c(
+    acc_tslm0["Test set","MASE"],
+    acc_tslm1["Test set","MASE"],
+    acc_tslm2["Test set","MASE"]
+  )
+)
+kable(
+  accuracy_tslm,
+  format = "latex",
+  booktabs = TRUE,
+  escape = FALSE,
+  caption = "\\label{tab:accuracyTSLM}Porównanie miar dokładności prognoz dla modeli TSLM"
+) %>%
+  kable_styling(latex_options = c("hold_position"))
+```
+Z rysunku \ref{fig:prognozatslm0} zauważamy, że model TSLM oparty wyłącznie na trendzie liniowym nie jest adekwatny do opisu analizowanego szeregu. Prognoza ma charakter rosnący, podczas gdy rzeczywiste wartości danych testowych wykazują wyraźny spadek. Brak komponentu sezonowego i nieliniowego prowadzi do systematycznego przeszacowania poziomu szeregu, a model nie odzwierciedla rzeczywistej dynamiki zmian w końcowym okresie obserwacji.
+
+Model TSLM uwzględniający trend liniowy oraz sezonowość (rys. \ref{fig:prognozatslm1}) nadal nie jest odpowiedni do prognozowania analizowanego szeregu. Choć dodanie komponentu sezonowego poprawia dopasowanie względem modelu czysto liniowego, prognoza wciąż utrzymuje rosnący charakter i wyraźnie odbiega od rzeczywistych wartości danych testowych, które wykazują tendencję spadkową. Model systematycznie przeszacowuje poziom szeregu, co wskazuje, że sama kombinacja trendu liniowego i sezonowości nie wystarcza do uchwycenia rzeczywistej dynamiki zmian.
+
+Rozszerzenie modelu o trend kwadratowy (rys.\ref{fig:prognozatslm2}) nie poprawia jakości prognozy w sposób wystarczający. Choć model lepiej dopasowuje się do nieliniowego charakteru danych historycznych, prognoza nadal utrzymuje rosnącą tendencję, podczas gdy rzeczywiste wartości danych testowych wyraźnie spadają. W efekcie model systematycznie przeszacowuje poziom szeregu, a przewidywania znajdują się powyżej obserwacji, co potwierdza, że również ta rozszerzona specyfikacja nie jest odpowiednia do prognozowania analizowanego szeregu.
+
+Analizując tabelę \ref{tab:accuracyTSLM} można zauważyć, że cała grupa modeli TSLM wypada ogólnie słabo, niezależnie od zastosowanej specyfikacji. Co prawda wartości błędów maleją wraz z wprowadzaniem coraz wyższych stopni wielomianu, jednak poprawa ta jest pozorna. Wynika z dopasowania do danych historycznych, a nie z rzeczywistej zdolności prognostycznej.
+
+\subsubsection*{Modele ETS}
+W tej części wykorzystujemy modele ETS wybrane zgodnie z wcześniejszą analizą ich dopasowania oraz struktury reszt. Uwzględniamy zarówno klasyczne modele Holt–Wintersa, jak i automatyczną oraz narzuconą specyfikację ETS, aby porównać ich własności prognostyczne i ocenić, które z nich najlepiej odwzorowują dynamikę analizowanego szeregu.
+```{r, echo=FALSE, message=FALSE, warning=FALSE}
+forecast.model.hw.add <- forecast::forecast(model.hw.add)
+# 3.2 Holt–Winters multiplicative 
+forecast.model.hw.mult <- forecast::forecast(model.hw.mult) 
+# 3.3 ETS automatic 
+forecast.model.ets <- forecast::forecast(model.ets, h = h) 
+# 3.4 ETS(MAM) – narzucony ręcznie 
+forecast.model.ets.1 <- forecast::forecast(model.ets1, h = h) 
+```
+
+```{r prognozy_ets_grid, echo=FALSE, message=FALSE, warning=FALSE, fig.pos="H", fig.width=10, fig.height=6, fig.align='center', fig.cap="\\label{fig:etsGrid}Prognozy modeli ETS"}
+p1 <- autoplot(forecast.model.hw.add) +
+  ggtitle("Prognoza: Holt–Winters addytywny") +
+  autolayer(euretail.test, series = "Dane testowe") +
+  ylab("Sprzedaż detaliczna") + xlab("Rok") +
+  theme_minimal()
+
+p2 <- autoplot(forecast.model.hw.mult) +
+  ggtitle("Prognoza: Holt–Winters multiplikatywny") +
+  autolayer(euretail.test, series = "Dane testowe") +
+  ylab("Sprzedaż detaliczna") + xlab("Rok") +
+  theme_minimal()
+p3 <- autoplot(forecast.model.ets) +
+  ggtitle("Prognoza: ETS (automatyczny)") +
+  autolayer(euretail.test, series = "Dane testowe") +
+  ylab("Sprzedaż detaliczna") + xlab("Rok") +
+  theme_minimal()
+
+p4 <- autoplot(forecast.model.ets.1) +
+  ggtitle("Prognoza: ETS(MAM) – model narzucony") +
+  autolayer(euretail.test, series = "Dane testowe") +
+  ylab("Sprzedaż detaliczna") + xlab("Rok") +
+  theme_minimal()
+
+grid.arrange(p1, p2, p3, p4, ncol = 2)
+```
+
+```{r tabela_dokladnosci_ets, echo=FALSE, message=FALSE, warning=FALSE}
+acc_hw_add  <- accuracy(forecast.model.hw.add,  euretail.test)
+acc_hw_mult <- accuracy(forecast.model.hw.mult, euretail.test)
+acc_ets_auto <- accuracy(forecast.model.ets,    euretail.test)
+acc_ets_mam  <- accuracy(forecast.model.ets.1,  euretail.test)
+
+accuracy_ets <- data.frame(
+  Model = c(
+    "Holt–Winters addytywny",
+    "Holt–Winters multiplikatywny",
+    "ETS (automatyczny)",
+    "ETS(MAM) – narzucony"
+  ),
+  RMSE = c(
+    acc_hw_add["Test set","RMSE"],
+    acc_hw_mult["Test set","RMSE"],
+    acc_ets_auto["Test set","RMSE"],
+    acc_ets_mam["Test set","RMSE"]
+  ),
+  MAE = c(
+    acc_hw_add["Test set","MAE"],
+    acc_hw_mult["Test set","MAE"],
+    acc_ets_auto["Test set","MAE"],
+    acc_ets_mam["Test set","MAE"]
+  ),
+  MAPE = c(
+    acc_hw_add["Test set","MAPE"],
+    acc_hw_mult["Test set","MAPE"],
+    acc_ets_auto["Test set","MAPE"],
+    acc_ets_mam["Test set","MAPE"]
+  ),
+  MASE = c(
+    acc_hw_add["Test set","MASE"],
+    acc_hw_mult["Test set","MASE"],
+    acc_ets_auto["Test set","MASE"],
+    acc_ets_mam["Test set","MASE"]
+  )
+)
+
+kable(
+  accuracy_ets,
+  format = "latex",
+  booktabs = TRUE,
+  escape = FALSE,
+  caption = "\\label{tab:accuracyETS}Porównanie miar dokładności prognoz dla modeli ETS"
+) %>%
+  kable_styling(latex_options = c("hold_position"))
+```
+Zgodnie z rysunkiem \ref{fig:etsGrid} wszystkie zaprezentowane modele ETS generują bardzo zbliżone prognozy, zarówno pod względem poziomu przewidywań, jak i kształtu przedziałów ufności. Potwierdzają to również niemal identyczne wartości miar błędu (tabela \ref{tab:accuracyETS}), ponieważ RMSE, MAE, MAPE oraz MASE różnią się jedynie w trzecim lub czwartym miejscu po przecinku. Spośród nich najniższe błędy uzyskano dla modelu ETS automatycznego, co wskazuje, że ogólnie poradził on sobie najlepiej, choć różnice względem pozostałych metod są minimalne. W efekcie cała grupa modeli ETS wypada bardzo dobrze i stabilnie, a ich wyniki można uznać za spójne i wiarygodne.
+\subsubsection*{Modele referencyjne}
+W tej części analizujemy podstawowe modele referencyjne, generowane przy użyciu funkcji \texttt{mean()}, \texttt{naive()}, \texttt{snaive()} oraz \texttt{rwf()}. Stanowią one punkt odniesienia dla bardziej zaawansowanych metod prognostycznych i pozwalają ocenić, czy złożone modele rzeczywiście wnoszą istotną poprawę względem prostych, intuicyjnych podejść.
+```{r, echo=FALSE, message=FALSE, warning=FALSE}
+# 4.1 Mean forecast 
+forecast.mean <- meanf(euretail.learn, h = h) 
+# 4.2 Naive forecast 
+forecast.naive <- naive(euretail.learn, h = h) 
+# 4.3 Seasonal naive 
+forecast.snaive <- snaive(euretail.learn, h = h)
+# 4.4 Random walk with drift 
+forecast.rwf <- rwf(euretail.learn, h = h, drift = TRUE)
+```
+
+```{r prognozy_naive_grid, echo=FALSE, message=FALSE, warning=FALSE,fig.pos="H", fig.width=10, fig.height=6, fig.align='center', fig.cap="\\label{fig:naiveGrid}Prognozy modeli naiwnych"}
+p1 <- autoplot(forecast.mean) +
+  ggtitle("Prognoza: Mean forecast") +
+  autolayer(euretail.test, series = "Dane testowe") +
+  ylab("Sprzedaż detaliczna") + xlab("Rok") +
+  theme_minimal()
+
+p2 <- autoplot(forecast.naive) +
+  ggtitle("Prognoza: Naive forecast") +
+  autolayer(euretail.test, series = "Dane testowe") +
+  ylab("Sprzedaż detaliczna") + xlab("Rok") +
+  theme_minimal()
+
+p3 <- autoplot(forecast.snaive) +
+  ggtitle("Prognoza: Seasonal naive") +
+  autolayer(euretail.test, series = "Dane testowe") +
+  ylab("Sprzedaż detaliczna") + xlab("Rok") +
+  theme_minimal()
+
+p4 <- autoplot(forecast.rwf) +
+  ggtitle("Prognoza: Random walk with drift") +
+  autolayer(euretail.test, series = "Dane testowe") +
+  ylab("Sprzedaż detaliczna") + xlab("Rok") +
+  theme_minimal()
+
+grid.arrange(p1, p2, p3, p4, ncol = 2)
+
+```
+
+```{r tabela_dokladnosci_naive, echo=FALSE, message=FALSE, warning=FALSE}
+acc_mean  <- accuracy(forecast.mean,  euretail.test)
+acc_naive <- accuracy(forecast.naive, euretail.test)
+acc_snaive <- accuracy(forecast.snaive, euretail.test)
+acc_rwf   <- accuracy(forecast.rwf,   euretail.test)
+
+accuracy_naive <- data.frame(
+  Model = c(
+    "Mean forecast",
+    "Naive forecast",
+    "Seasonal naive",
+    "Random walk with drift"
+  ),
+  RMSE = c(
+    acc_mean["Test set","RMSE"],
+    acc_naive["Test set","RMSE"],
+    acc_snaive["Test set","RMSE"],
+    acc_rwf["Test set","RMSE"]
+  ),
+  MAE = c(
+    acc_mean["Test set","MAE"],
+    acc_naive["Test set","MAE"],
+    acc_snaive["Test set","MAE"],
+    acc_rwf["Test set","MAE"]
+  ),
+  MAPE = c(
+    acc_mean["Test set","MAPE"],
+    acc_naive["Test set","MAPE"],
+    acc_snaive["Test set","MAPE"],
+    acc_rwf["Test set","MAPE"]
+  ),
+  MASE = c(
+    acc_mean["Test set","MASE"],
+    acc_naive["Test set","MASE"],
+    acc_snaive["Test set","MASE"],
+    acc_rwf["Test set","MASE"]
+  )
+)
+kable(
+  accuracy_naive,
+  format = "latex",
+  booktabs = TRUE,
+  escape = FALSE,
+  caption = "\\label{tab:accuracyNaive}Porównanie miar dokładności prognoz dla modeli naiwnych"
+) %>%
+  kable_styling(latex_options = c("hold_position"))
+```
+
+Z rysunku \ref{fig:naiveGrid} zauważamy, że wszystkie prognozy uzyskane przy użyciu funkcji \texttt{mean()}, \texttt{naive()}, \texttt{snaive()} oraz \texttt{rwf()} mają ograniczoną wartość prognostyczną. Model oparty na \texttt{mean()} generuje bardzo szeroki przedział ufności, co czyni go mało użytecznym w praktyce. Prognoza \texttt{naive()} ma charakter liniowy i wyraźnie przeszacowuje poziom szeregu, dane testowe znajdują się poniżej przedziału ufności. Zastosowanie \texttt{snaive()} daje nieco lepsze dopasowanie, jednak przedział ufności nadal przebiega nad obserwacjami testowymi. Model \texttt{rwf()} również przewiduje wartości wyższe niż rzeczywiste, a dodatkowo wprowadza tendencję wzrostową, odwrotną do spadkowego charakteru danych testowych.
+
+Wyniki te są w pełni zgodne z tabelą \ref{tab:accuracyNaive}, gdzie wszystkie modele naiwne osiągają relatywnie wysokie wartości RMSE, MAE, MAPE i MASE. Niska wartość błędu dla modelu opartego na funkcji \texttt{mean()} jest jedynie pozorna ,wynika z jego statycznej konstrukcji i szerokiego przedziału ufności, a nie z rzeczywistej jakości prognozy.
+\subsection{Wybór odpowiedniego modelu}
+```{r porownanie_wszystkie_modele, echo=FALSE, message=FALSE, warning=FALSE,fig.pos="H", fig.width=6, fig.height=4, fig.align='center',fig.cap="\\label{fig:bestModels}Porównanie prognoz najlepszych modeli"}
+autoplot(euretail.learn, series = "Dane uczące") +
+  autolayer(euretail.test, series = "Rzeczywiste (Test)", size = 1.2, color = "black") +
+  autolayer(forecast.snaive, series = "Seasonal naive", PI = FALSE) +
+  autolayer(forecast.model.tslm2, series = "TSLM – trend kwadratowy", PI = FALSE) +
+  autolayer(forecast.model.ets, series = "ETS (automatyczny)", PI = FALSE) +
+  autolayer(forecast.m.ma4, series = "MA(4) z d=1", PI = FALSE) +
+  xlab("Rok") + ylab("Sprzedaż detaliczna") +
+  theme_bw() +
+  theme(legend.position = "bottom") +
+  guides(colour = guide_legend(title = "Model"))
+```
+
+Zestawienie prognoz na rysunku \ref{fig:bestModels} pokazuje wyraźnie, że spośród wszystkich analizowanych podejść najlepiej wypadają modele dynamiczne, w szczególności MA(4) z d=1 oraz ETS (automatyczny). Oba modele najbliżej odwzorowują przebieg danych testowych i utrzymują stabilny poziom predykcji, co potwierdzają również ich niskie wartości błędów w odpowiednich tabelach porównawczych. Model TSLM z trendem kwadratowym, mimo najniższych błędów w swojej grupie, nadal przeszacowuje poziom szeregu i nie oddaje jego spadkowej dynamiki. Z kolei seasonal naive pełni jedynie funkcję punktu odniesienia, jego prognoza jest wyraźnie słabsza od modeli bardziej zaawansowanych. W efekcie można stwierdzić, że najbardziej wiarygodne prognozy dla analizowanego szeregu uzyskujemy z modeli MA(4) oraz ETS, które konsekwentnie łączą poprawną strukturę reszt, niskie błędy oraz zgodność z rzeczywistym przebiegiem danych testowych.
+
+Przeprowadzone porównanie jednoznacznie wskazuje, że najbardziej adekwatnym podejściem do modelowania analizowanego szeregu czasowego są modele dynamiczne, w szczególności te oparte na strukturach ARIMA oraz ETS. Modele te najlepiej odwzorowują zarówno poziom, jak i kierunek zmian w danych testowych, a ich prognozy są stabilne i zgodne z obserwowaną dynamiką szeregu. Modele TSLM, mimo poprawnej diagnostyki reszt, nie oddają spadkowej tendencji szeregu i generują prognozy o niewłaściwym kierunku zmian. Z kolei modele naiwne pełnią jedynie funkcję punktu odniesienia, ich prognozy są zbyt uproszczone, a błędy wyraźnie wyższe niż w przypadku metod dynamicznych. Szereg \texttt{euretail} charakteryzuje się wyraźną kwartalną strukturą sezonową oraz umiarkowaną, lecz niestabilną tendencją, której nie są w stanie poprawnie uchwycić modele deterministyczne oparte na trendzie i sezonowości. Mimo wysokich wartości współczynnika determinacji, modele TSLM generują reszty o silnej autokorelacji i nie odwzorowują rzeczywistej dynamiki szeregu, co dyskwalifikuje je jako narzędzia prognostyczne. Modele naiwne pełnią jedynie funkcję punktu odniesienia i nie zapewniają wystarczającej jakości predykcji. Podsumowując, najbardziej adekwatnym podejściem do modelowania analizowanego szeregu czasowego są modele dynamiczne oparte na strukturach ARIMA z komponentem sezonowym. 
