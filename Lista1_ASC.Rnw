@@ -1,0 +1,1213 @@
+\documentclass[12pt, a4paper]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage[polish]{babel}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[top=2.5cm, bottom=2.5cm, left=2.5cm, right=2cm]{geometry}
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage{xurl}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{pdflscape}
+\usepackage{array}
+\usepackage{longtable}
+\usepackage[colorlinks=true, linkcolor=blue]{hyperref}
+\usepackage{mathtools}
+\usepackage{amsmath}
+\usepackage{amssymb}
+
+
+<<ustawienia_globalne, echo=FALSE, warning=FALSE, results='asis', message=FALSE>>=
+library(knitr)
+library(xtable)
+library(ggplot2)
+library(dplyr)
+library(gridExtra)
+library(kableExtra)
+library(fpp2)
+library(ggplot2)
+library(forecast)
+
+opts_chunk$set(fig.path='figure/', fig.align='center', fig.pos='H')
+
+@
+\begin{document}
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\title{Lista 1}
+\author{Amelia Dorożko}
+\maketitle
+\tableofcontents
+\newpage
+
+\section{Testowanie białoszumowości}
+
+\subsection{Weryfikacja Hipotezy Białego Szumu: Testy Graficzne i Formalne}
+
+W tej części zadania celem było zbadanie, czy dany szereg czasowy można uznać za realizację białego szumu, wykorzystując dwie metody:
+\begin{itemize}
+\item test graficzny oparty na funkcji autokorelacji (ACF) i pasmach ufności,
+\item testy formalne - test Boxa-Pierce’a oraz test Ljunga-Boxa.
+\end{itemize}
+
+\subsubsection*{Test graficzny}
+
+Funkcja \texttt{test\_graficzny()} została zaprojektowana jako prosty sposób oceny, czy dany szereg czasowy można uznać za biały szum. Funkcja sprawdza, czy co najmniej 95\% obliczonych autokorelacji znajduje się w przedziale ufności: $\pm \frac{1.96}{\sqrt{n}}$, co oznacza brak istotnych korelacji. Dodatkowo weryfikowane jest, czy żadna z wartości autokorelacji nie przekracza bardziej rygorystycznego progu $\pm \frac{3}{\sqrt{n}}$. Jeśli oba warunki są spełnione, szereg uznawany jest za biały szum i funkcja zwraca wartość 1, w przeciwnym przypadku zwracane jest 0, co wskazuje na obecność zależności w danych.
+
+\subsubsection*{Formalne testy statystyczne}
+
+Test Boxa-Pierce'a opiera się na statystyce:
+\begin{equation*}
+Q_{\text{BP}} = n \sum_{j=1}^{h} \hat{\rho}^2(j).
+\end{equation*}
+
+Natomiast statystyka testowa dla testu Ljunga-Boxa ma postać:
+\begin{equation*}
+Q_{\text{LB}} = n(n + 2)\sum_{j=1}^{h} \frac{\hat{\rho}^2(j)}{n - j},
+\end{equation*}
+gdzie $h$ jest maksymalnym opóźnieniem, a $\hat{\rho}(j)$ oznacza próbkową autokorelację dla opóźnienia $j$.
+
+Badanie przeprowadzono na dwóch typach procesów czasowych:
+\begin{itemize}
+    \item szum iid z rozkładu normalnego $\mathcal{N}(0,1)$,
+    \item błądzenie losowe.
+\end{itemize}
+
+Parametry wykorzystane w eksperymencie:
+\begin{itemize}
+    \item długość szeregu: $n = 100$,
+    \item liczba powtórzeń symulacji: $1000$,
+    \item maksymalne opóźnienie: $h_{\max} = 20$,
+    \item poziom istotności w testach formalnych: $\alpha = 0.05$.
+\end{itemize}
+
+<<  Zad3a, message=FALSE, warning=FALSE, echo=FALSE>>=
+library(knitr)
+library(forecast)
+library(ggplot2)
+
+# Test graficzny
+test_graficzny <- function(x, n, h.max) {
+  acf_values <- acf(x, lag.max = h.max, type = "correlation", plot = FALSE)$acf[-1]
+  przedział_ufnosci <- 1.96 / sqrt(n)
+  w_przedziale <- sum(abs(acf_values) <= przedział_ufnosci) / length(acf_values) >= 0.95
+  ekstremalne <- 3 / sqrt(n)
+  bez_ekstremalnych <- all(abs(acf_values) <= ekstremalne)
+  return(as.integer(w_przedziale && bez_ekstremalnych))  
+}
+
+# Parametry
+n <- 100
+ile.powtorz <- 1000
+h.max <- 20
+alfa <- 0.05
+
+set.seed(1)
+
+# Symulacje
+realizacje_norm <- matrix(rnorm(n * ile.powtorz), n, ile.powtorz)
+realizacje_bladzenie <- replicate(ile.powtorz, cumsum(rnorm(n)))
+
+# Test graficzny
+sukces_norm <- 1 - mean(apply(realizacje_norm, 2, function(x) test_graficzny(x, n, h.max)))
+sukces_bladzenie <- 1 - mean(apply(realizacje_bladzenie, 2, function(x) test_graficzny(x, n, h.max)))
+
+# Testy formalne 
+wynik_BP_norm <- mean(apply(realizacje_norm, 2, function(x) Box.test(x, type="Box-Pierce", lag=h.max)$p.value < alfa))
+wynik_LB_norm <- mean(apply(realizacje_norm, 2, function(x) Box.test(x, type="Ljung-Box", lag=h.max)$p.value < alfa))
+
+wynik_BP_bladzenie <- mean(apply(realizacje_bladzenie, 2, function(x) Box.test(x, type="Box-Pierce", lag=h.max)$p.value < alfa))
+wynik_LB_bladzenie <- mean(apply(realizacje_bladzenie, 2, function(x) Box.test(x, type="Ljung-Box", lag=h.max)$p.value < alfa))
+
+wyniki <- data.frame(
+  Model = c("Biały szum (rozkład normalny)", "Błądzenie losowe"),
+  "Test graficzny " = c(paste0(round(sukces_norm*100,2), "%"),
+                                       paste0(round(sukces_bladzenie*100,2), "%")),
+  "Box-Pierce" = c(paste0(round(wynik_BP_norm*100,2), "%"),
+                   paste0(round(wynik_BP_bladzenie*100,2), "%")),
+  "Ljung-Box" = c(paste0(round(wynik_LB_norm*100,2), "%"),
+                  paste0(round(wynik_LB_bladzenie*100,2), "%")),
+  check.names = FALSE   
+)
+
+kable(wyniki, align = "c", caption = "Porównanie wyników testów dla białego szumu i błądzenia losowego \\label{tab:3a}")
+@
+
+
+<< Zad3a_wykresy, message=FALSE, warning=FALSE, echo=FALSE, fig.height=4, fig.width=6, fig.align='center', fig.cap="\\label{fig:Bszum} Przykładowa realizacja białego szumu (rozkład normalny)" >>=
+# Realizacja białego szumu
+plot(realizacje_norm[, 1], type = "l", main = "Przykładowa realizacja białego szumu (rozkład normalny)",
+     xlab = "Czas", ylab = "Wartość")
+@
+
+<< Zad3a_wykresy2, message=FALSE, warning=FALSE, echo=FALSE, fig.height=4, fig.width=6, fig.align='center', fig.pos='H', fig.cap="\\label{fig:Bszum2} ACF dla białego szumu" >>=
+
+# ACF dla białego szumu
+ggAcf(realizacje_norm[, 1], lag.max = h.max) +
+  ggtitle("ACF dla białego szumu") +
+  geom_hline(yintercept = c(-3/sqrt(n), 3/sqrt(n)), 
+             col = "red", linetype = "dashed") +
+  geom_hline(yintercept = c(-1.96/sqrt(n), 1.96/sqrt(n)), 
+             col = "blue", linetype = "dashed") +
+  theme_minimal()
+@
+
+\subsubsection*{Wnioski dla białego szumu o rozkładzie normalnym}
+
+Na wykresie (Rysunek \ref{fig:Bszum}) przedstawiono przykładową realizację białego szumu o rozkładzie normalnym. Widać brak wyraźnych struktur, wartości oscylują losowo wokół zera, bez trendu oraz bez regularności sezonowych. Taki przebieg jest zgodny z teoretyczną charakterystyką białego szumu.
+
+Analizując ACF białego szumu zaprezentowaną na kolejnym wykresie (Rysunek \ref{fig:Bszum2}), można zauważyć, że wszystkie autokorelacje znajdują się w pobliżu zera, a większość z nich mieści się w granicach wyznaczonych przez asymptotyczne pasy ufności (linie przerywane). Oznacza to, że brak jest istotnej korelacji pomiędzy kolejnymi obserwacjami.
+
+Podsumowanie wyników testowania przedstawiono w Tabeli \ref{tab:3a}. Dla danych będących rzeczywistym białym szumem test graficzny odrzucił największy procent realizacji. Świadczy to o agresywności testu i dużej podatności na przypadkowe przekroczenia pasów ufności. Z kolei testy formalne wypadają znacznie lepiej. Najniższy wynik procentowy wskazał test Boxa-Pierce’a, a wynik testu Ljunga-Boxa jest niewiele wyższy. Wartości te są zgodne z oczekiwaniami przy poziomie istotności $\alpha = 0.05$, co świadczy o prawidłowym działaniu zastosowanych testów i ich skuteczności w rozpoznawaniu białego szumu.
+
+<< Zad3a_wykresy3, message=FALSE, warning=FALSE, echo=FALSE, fig.height=4, fig.width=6, fig.align='center', fig.pos='H', fig.cap="\\label{fig:Bladzenie} Przykładowa realizacja błądzenia losowego" >>=
+# Realizacja błądzenia losowego
+plot(realizacje_bladzenie[, 1], type = "l", main = "Przykładowa realizacja błądzenia losowego",
+     xlab = "Czas", ylab = "Wartość")
+@
+
+
+<< Zad3a_wykresy4, message=FALSE, warning=FALSE, echo=FALSE, fig.height=4, fig.width=6, fig.align='center', fig.pos='H', fig.cap="\\label{fig:Bladzenie2} ACF dla błądzenia losowego" >>=
+# ACF dla błądzenia losowego
+ggAcf(realizacje_bladzenie[, 1], lag.max = h.max) +
+  ggtitle("ACF dla błądzenia losowego") +
+  geom_hline(yintercept = c(-3/sqrt(n), 3/sqrt(n)), 
+             col = "red", linetype = "dashed") +
+  geom_hline(yintercept = c(-1.96/sqrt(n), 1.96/sqrt(n)), 
+             col = "blue", linetype = "dashed") +
+  theme_minimal()
+@
+
+\subsubsection*{Wnioski dla błądzenia losowego}
+
+Wykres przedstawiony na Rysunku \ref{fig:Bladzenie} pokazuje przykładową realizację błądzenia losowego. W przeciwieństwie do białego szumu, przebieg ten wykazuje strukturę. Obserwacje czasem tworzą sekwencje rosnące i malejące, wartość procesu często oddala się od zera.
+
+Zachowanie to bardzo dobrze potwierdza Rysunek \ref{fig:Bladzenie2}, przedstawiający autokorelację ACF dla błądzenia losowego. Widoczna jest bardzo wysoka autokorelacja dla małych opóźnień, a także stopniowy, powolny spadek ACF wraz ze wzrostem opóźnienia. Co istotne, duża część wartości ACF zdecydowanie przekracza pasy ufności dla białego szumu. Oznacza to, że proces ten posiada silną zależność czasową, całkowicie sprzeczną z założeniem białoszumowości.
+
+Wyniki przedstawione w Tabeli \ref{tab:3a} pokazują, że każdy z testów, zarówno wizualny, jak i formalne testy statystyczne, poprawnie identyfikuje błądzenie losowe jako proces niebędący białym szumem. Jest to zgodne z teorią, ponieważ silna dodatnia autokorelacja widoczna na Rysunku \ref{fig:Bladzenie2}, a także niestacjonarność procesu z Rysunku \ref{fig:Bladzenie}, powodują jednoznaczne odrzucenie hipotezy o braku zależności.
+
+\subsubsection*{Podsumowanie}
+
+W przypadku białego szumu test graficzny okazał się mało skuteczny, dając liczne błędne decyzje o braku autokorelacji, mimo że dane rzeczywiście były losowe. Testy formalne były znacznie bardziej wiarygodne, prawidłowo identyfikując brak autokorelacji w próbkach.
+
+W przypadku błądzenia losowego natomiast, zarówno test graficzny, jak i testy formalne, skutecznie wykryły silną autokorelację, odrzucając hipotezę białoszumowości w 100\% przypadków. Wysoka zależność czasowa między obserwacjami była na tyle wyraźna, że nawet test wizualny okazał się w pełni skuteczny.
+
+\subsection{Symulacje porównujące test graficzny i testy formalne  do testowania białoszumowości}
+
+W tej części raportu zostaną przeprowadzone symulacje komputerowe mające na celu porównanie dwóch podejść do oceny białoszumowości szeregów czasowych:
+\begin{itemize}
+\item testu graficznego, zaimplementowanego w poprzednim podpunkcie
+\item testów formalnych - testów Boxa-Pierce’a oraz Ljunga-Boxa.
+\end{itemize}
+
+W każdej symulacji generowane są realizacje szeregów czasowych, nieanalizowane parametry są stałe: długość szeregu $n=100$, poziom istotności $\alpha=0,05$, maksymalne opóźnienie $h_{\max} = 20$, oraz liczba powtórzeń 1000. Dla każdego ustawienia generujemy wiele realizacji szeregu, stosujemy wszystkie trzy testy i zliczamy procent odrzuceń hipotezy o białym szumie. Wyniki zestawiane są w oddzielnych tabelach odpowiadających każdemu z analizowanych czynników.
+
+W badaniu uwzględniamy następujące elementy:
+\begin{itemize}
+  \item Liczba powtórzeń: 100, 500, 1000
+  \item Rodzaj rozkładu: normalny, wykładniczy, Bernoulli
+  \item Długość szeregu czasowego: 10, 50, 100 - z mniejszym opóźnieniem $h_{\text{max}} = 5$
+  \item Maksymalne opóźnienie $h_{\text{max}}$: 10, 25, 50
+  \item Model szeregu czasowego: MA(1), błądzenie losowe, biały szum z trendem liniowym
+\end{itemize}
+
+\subsubsection*{Wpływ Liczby Powtórzeń}
+
+Najpierw analizujemy wpływ liczby powtórzeń symulacji na stabilność i zachowanie testu graficznego oraz testów formalnych Boxa-Pierce’a i Ljunga-Boxa w sytuacji, gdy dane pochodzą z białego szumu generowanego z rozkładu normalnego $\mathcal{N}(0,1)$. Dla każdej liczby powtórzeń wykonujemy niezależne realizacje szeregu i obliczamy procent odrzuceń hipotezy o białym szumie. Pozwala to ocenić, jak testy zachowują się przy różnym rozmiarze eksperymentu.
+
+<<  Zad3b_liczba_powtorzeń, message=FALSE, warning=FALSE, echo=FALSE >>=
+powt_vec <- c(100, 500, 1000)
+
+test_graf_powt <- c()
+test_BP_powt <- c()
+test_LB_powt <- c()
+
+for (ile.powtorz in powt_vec) {
+  realizacje <- matrix(rnorm(n * ile.powtorz), n, ile.powtorz)
+  sukces <- 1 -  mean(apply(realizacje, 2, function(x) test_graficzny(x, n, h.max)))
+  BP <- mean(apply(realizacje, 2, function(x) 
+    Box.test(x, type="Box-Pierce", lag=h.max)$p.value < alfa))
+  LB <- mean(apply(realizacje, 2, function(x) 
+    Box.test(x, type="Ljung-Box", lag=h.max)$p.value < alfa))
+  test_graf_powt <- c(test_graf_powt, paste0(round(sukces * 100, 2), "%"))
+  test_BP_powt <- c(test_BP_powt, paste0(round(BP * 100, 2), "%"))
+  test_LB_powt <- c(test_LB_powt, paste0(round(LB * 100, 2), "%"))
+}
+
+wyniki_powtorzenia <- data.frame(
+  Powtórzenia = powt_vec,
+  "Test graficzny" = test_graf_powt,
+  "Box-Pierce" = test_BP_powt,
+  "Ljung-Box" = test_LB_powt,
+  check.names = FALSE
+)
+
+kable(wyniki_powtorzenia,
+      caption = "Wyniki testów dla różnej liczby powtórzeń \\label{tab:3b.1}", align = "c")
+@
+
+Z Tabeli \ref{tab:3b.1} wynika, że test graficzny jest bardziej wrażliwy na zmianę liczby powtórzeń niż testy formalne. Przy niewielkiej liczbie symulacji odsetek odrzuceń hipotezy o białym szumie jest stosunkowo wysoki, co wskazuje na niestabilność wyników. Wraz ze zwiększaniem liczby powtórzeń wartości odrzuceń maleją i stabilizują się na niższym poziomie.
+
+W przypadku testów formalnych Boxa-Pierce’a i Ljunga-Boxa wyniki są znacznie bardziej stabilne. Oba testy utrzymują się blisko oczekiwanego poziomu istotności $\alpha=0,05$, a ich zmienność w zależności od liczby powtórzeń jest niewielka. Test Ljunga-Boxa reaguje nieco silniej niż Box-Pierce, wykazując odrobinę wyższy odsetek odrzuceń, ale ogólna tendencja pozostaje podobna.
+
+Podsumowując, wyniki Tabeli \ref{tab:3b.1} pokazują, że zwiększanie liczby powtórzeń wpływa przede wszystkim na test graficzny, który przy małej liczbie symulacji daje mniej stabilne rezultaty. Testy formalne pozostają bardziej przewidywalne i konsekwentne, co czyni je wiarygodniejszym narzędziem w ocenie białoszumowości.
+
+\subsubsection*{Wpływ Rozkładu Szumu}
+
+Następnie porównano działania testu graficznego oraz testów Boxa-Pierce’a i Ljunga-Boxa w sytuacji, gdy dane pochodzą z trzech różnych rozkładów: normalnego, wykładniczego oraz dyskretnego Bernoulliego. Symulacje zostały przeprowadzone przy stałych parametrach długości szeregu i poziomie istotności, a zmieniany był jedynie rozkład, z którego generowano realizacje.
+
+<<  Zad3b_rozne_rozklady, message=FALSE, warning=FALSE, echo=FALSE >>=
+
+# Rozkład normalny
+realizacje_norm <- matrix(rnorm(n * ile.powtorz), n, ile.powtorz)
+
+sukces_norm <- 1 - mean(apply(realizacje_norm, 2, function(x) test_graficzny(x, n, h.max)))
+BP_norm <- mean(apply(realizacje_norm, 2, function(x) Box.test(x, type="Box-Pierce", lag=h.max)$p.value < alfa))
+LB_norm <- mean(apply(realizacje_norm, 2, function(x) Box.test(x, type="Ljung-Box", lag=h.max)$p.value < alfa))
+
+# Rozkład wykładniczy
+realizacje_exp <- matrix(rexp(n * ile.powtorz), n, ile.powtorz)
+
+sukces_exp <- 1 - mean(apply(realizacje_exp, 2, function(x) test_graficzny(x, n, h.max)))
+BP_exp <- mean(apply(realizacje_exp, 2, function(x) Box.test(x, type="Box-Pierce", lag=h.max)$p.value < alfa))
+LB_exp <- mean(apply(realizacje_exp, 2, function(x) Box.test(x, type="Ljung-Box", lag=h.max)$p.value < alfa))
+
+# Rozkład dyskretny Bernoulli
+realizacje_ber <- matrix(sample(c(0,1), n * ile.powtorz, replace=TRUE), n, ile.powtorz)
+
+sukces_ber <- 1 - mean(apply(realizacje_ber, 2, function(x) test_graficzny(x, n, h.max)))
+BP_ber <- mean(apply(realizacje_ber, 2, function(x) Box.test(x, type="Box-Pierce", lag=h.max)$p.value < alfa))
+LB_ber <- mean(apply(realizacje_ber, 2, function(x) Box.test(x, type="Ljung-Box", lag=h.max)$p.value < alfa))
+
+wyniki_rozkłady <- data.frame(
+  Rozkład = c("Normalny", "Wykładniczy", "Bernoulli"),
+  "Test graficzny" = c(
+    paste0(round(100*sukces_norm,2), "%"),
+    paste0(round(100*sukces_exp,2), "%"),
+    paste0(round(100*sukces_ber,2), "%")
+  ),
+  "Box-Pierce" = c(
+    paste0(round(100*BP_norm,2), "%"),
+    paste0(round(100*BP_exp,2), "%"),
+    paste0(round(100*BP_ber,2), "%")
+  ),
+  "Ljung-Box" = c(
+    paste0(round(100*LB_norm,2), "%"),
+    paste0(round(100*LB_exp,2), "%"),
+    paste0(round(100*LB_ber,2), "%")
+  ),
+  check.names = FALSE
+)
+
+kable(wyniki_rozkłady,
+      caption = "Porównanie testów dla różnych rozkładów \\label{tab:3b.2}", align = "c")
+@
+
+Z Tabeli \ref{tab:3b.2} widać, że test graficzny jest mało wrażliwy na zmianę rozkładu, różnice między rozkładami są stosunkowo niewielkie. Oznacza to, że ogólne działanie testu graficznego pozostaje zbliżone niezależnie od tego, czy dane mają rozkład normalny, wykładniczy czy Bernoulliego. W praktyce sugeruje to, że metoda wizualna nie jest silnie zależna od kształtu rozkładu.
+
+W przypadku testów formalnych Boxa-Pierce’a oraz Ljunga-Boxa różnice między rozkładami są jeszcze mniejsze. Oba testy zachowują się praktycznie identycznie niezależnie od rozkładu danych, co świadczy o ich stabilności. Wartości dla testu Ljung-Box są nieco wyższe niż w przypadku testu Boxa-Pierce’a.
+
+Podsumowując, Tabela \ref{tab:3b.2} pokazuje, że zmiana rozkładu nie wpływa istotnie na częstotliwość odrzuceń w testach formalnych, a jedynie w niewielkim stopniu na wynik testu graficznego.
+
+\subsubsection*{Wpływ Długości Szeregu}
+
+Celem tej części analizy jest ocena, jak długość próby wpływa na skuteczność rozpoznawania białoszumowości. Przyjęliśmy w tym przypadku stałe maksymalne opóźnienie $\mathbf{h_{\max} = 5}$.
+
+<<  Zad3b_n, message=FALSE, warning=FALSE, echo=FALSE>>=
+n_vec <- c(10, 50, 100)
+
+test_graf_n <- c()
+test_BP_n <- c()
+test_LB_n <- c()
+
+h.max1 <- 5
+
+for (n in n_vec) {
+  realizacje <- matrix(rnorm(n * ile.powtorz), n, ile.powtorz)
+  
+  sukces <- 1 - mean(apply(realizacje, 2, function(x) test_graficzny(x, n, h.max1)))
+  BP <- mean(apply(realizacje, 2, function(x)
+    Box.test(x, type="Box-Pierce", lag=h.max1)$p.value < alfa))
+  LB <- mean(apply(realizacje, 2, function(x)
+    Box.test(x, type="Ljung-Box", lag=h.max1)$p.value < alfa))
+  
+  test_graf_n <- c(test_graf_n, paste0(round(100*sukces,2), "%"))
+  test_BP_n <- c(test_BP_n, paste0(round(100*BP,2), "%"))
+  test_LB_n <- c(test_LB_n, paste0(round(100*LB,2), "%"))
+}
+
+wyniki_n <- data.frame(
+  "Długość n" = n_vec,
+  "Test graficzny" = test_graf_n,
+  "Box-Pierce" = test_BP_n,
+  "Ljung-Box" = test_LB_n,
+  check.names = FALSE
+)
+
+kable(wyniki_n,
+      caption = "Wyniki testów dla różnych długości n \\label{tab:3b.3}", align = "c")
+@
+
+W wynikach w Tabeli \ref{tab:3b.3} zauważalne jest wyraźna zależność między długością szeregu a działaniem testu graficznego. Dla bardzo krótkich szeregów test graficzny odrzuca hipotezę o białym szumie bardzo rzadko, ponieważ trudniej jest mu wykryć korelację. W miarę zwiększania długości szeregu odsetek odrzuceń rośnie, ponieważ łatwiej o przekroczenie progów przez drobne wahania ACF.
+
+W przypadku testów formalnych Boxa-Pierce’a i Ljunga-Boxa zależność od długości szeregu jest znacznie subtelniejsza. Test Boxa-Pierce’a w przypadku krótkich szeregów praktycznie nie odrzuca hipotezy białego szumu, natomiast test Ljunga-Boxa wykazuje nieco większą czułość.
+
+Tabela \ref{tab:3b.3} pokazuje, że długość szeregu ma istotny wpływ na wyniki testu graficznego, który przy większej liczbie obserwacji staje się bardziej czuły. Testy Boxa-Pierce’a i Ljunga-Boxa zachowują większą stabilność, co czyni je bardziej wiarygodnymi w ocenie białoszumowości niezależnie od długości szeregu.
+
+\subsubsection*{Wpływ maksymalnego opóźnienia}
+
+W dalszej kolejności badamy jak zmiana maksymalnego opóźnienia $h_{\max}$, wpływa na zachowanie testów.
+
+<<  Zad3b_hmax, message=FALSE, warning=FALSE, echo=FALSE>>=
+test_graf_h <- c()
+test_BP_h <- c()
+test_LB_h <- c()
+
+for (h.max in c(10, 25, 50)) {
+  realizacje <- matrix(rnorm(n * ile.powtorz), n, ile.powtorz)
+  
+  sukces <- 1 - mean(apply(realizacje, 2, function(x) test_graficzny(x, n, h.max)))
+  BP <- mean(apply(realizacje, 2, function(x)
+    Box.test(x, type="Box-Pierce", lag=h.max)$p.value < alfa))
+  LB <- mean(apply(realizacje, 2, function(x)
+    Box.test(x, type="Ljung-Box", lag=h.max)$p.value < alfa))
+  
+  test_graf_h <- c(test_graf_h, paste0(round(100*sukces,2), "%"))
+  test_BP_h <- c(test_BP_h, paste0(round(100*BP,2), "%"))
+  test_LB_h <- c(test_LB_h, paste0(round(100*LB,2), "%"))
+}
+
+wyniki_h <- data.frame(
+  "h.max" = c(10, 25, 50),
+  "Test graficzny " = test_graf_h,
+  "Box-Pierce" = test_BP_h,
+  "Ljung-Box" = test_LB_h,
+  check.names = FALSE
+)
+
+kable(wyniki_h,
+      caption = "Wyniki testów dla różnych wartości h.max \\label{tab:3b.4}", align = "c")
+@
+
+Najbardziej widoczne zmiany dotyczą testu graficznego. Widzimy w Tabeli \ref{tab:3b.4}, że wraz ze zwiększaniem wartości $h_{\max}$ test graficzny odrzuca hipotezę o białym szumie coraz rzadziej. Metoda ta staje się bardziej łagodna i mniej podatna na pojedyncze odchylenia.
+
+W przypadku testów formalnych Boxa-Pierce’a i Ljunga-Boxa wpływ zmiany maksymalnego opóźnienia jest znacznie mniejszy. Oba testy utrzymują wyniki na zbliżonym poziomie, choć można zauważyć niewielkie różnice. Test Box-Pierce wykazuje tendencję do spadku odsetka odrzuceń przy większych wartościach $h_{\max}$, natomiast Ljung-Box pozostaje bardziej stabilny, z lekkim wzrostem przy największym opóźnieniu.
+
+Wybór maksymalnego opóźnienia ma wyraźny wpływ na zachowanie testów, szczególnie testu graficznego. Zbyt duże $h_{\max}$ może znacząco obniżyć jego skuteczność, podczas gdy testy formalne reagują na tę zmianę bardziej przewidywalnie i w mniejszym stopniu.
+
+\subsubsection*{Wstęp do analizy modeli nieszumowych}
+
+W tej części analizujemy zachowanie testu graficznego oraz testów formalnych Boxa-Pierce'a i Ljunga-Boxa w sytuacji, gdy dane nie pochodzą z białego szumu, lecz z prostych modeli szeregów czasowych omawianych na wykładzie. 
+
+Rozważamy trzy modele:
+\begin{itemize}
+\item Proces MA(1) 
+\item Błądzenie losowe
+\item Biały szum z trendem liniowym
+\end{itemize}
+
+
+<<  Zad3b_modele, message=FALSE, warning=FALSE, echo=FALSE>>=
+# Parametry
+n <- 100
+ile.powtorz <- 1000
+h.max <- 20
+alfa <- 0.05
+
+set.seed(2)
+
+test_graf_m <- c()
+test_BP_m <- c()
+test_LB_m <- c()
+modele <- c("MA(1)", "Błądzenie losowe", "WN + trend liniowy")
+
+# MA(1)
+theta <- 0.5
+realizacje_ma1 <- replicate(ile.powtorz, as.numeric(arima.sim(n=n, model=list(ma=theta))))
+sukces_ma1 <- 1 - mean(apply(realizacje_ma1, 2, function(x) test_graficzny(x, n, h.max)))
+BP_ma1 <- mean(apply(realizacje_ma1, 2, function(x) Box.test(x, type="Box-Pierce", lag=h.max)$p.value < alfa))
+LB_ma1 <- mean(apply(realizacje_ma1, 2, function(x) Box.test(x, type="Ljung-Box", lag=h.max)$p.value < alfa))
+
+# Błądzenie losowe
+realizacje_rw <- replicate(ile.powtorz, cumsum(rnorm(n)))
+sukces_rw <- 1 - mean(apply(realizacje_rw, 2, function(x) test_graficzny(x, n, h.max)))
+BP_rw <- mean(apply(realizacje_rw, 2, function(x) Box.test(x, type="Box-Pierce", lag=h.max)$p.value < alfa))
+LB_rw <- mean(apply(realizacje_rw, 2, function(x) Box.test(x, type="Ljung-Box", lag=h.max)$p.value < alfa))
+
+# WN + trend liniowy
+realizacje_trend <- replicate(ile.powtorz, {
+  WN <- ts(rnorm(n), frequency = 1)
+  delta <- 0.2
+  trend <- delta * time(WN)
+  WN + trend
+})
+sukces_trend <- 1 - mean(apply(realizacje_trend, 2, function(x) test_graficzny(x, n, h.max)))
+BP_trend <- mean(apply(realizacje_trend, 2, function(x) Box.test(x, type="Box-Pierce", lag=h.max)$p.value < alfa))
+LB_trend <- mean(apply(realizacje_trend, 2, function(x) Box.test(x, type="Ljung-Box", lag=h.max)$p.value < alfa))
+
+wyniki_modele <- data.frame(
+  "Model" = modele,
+  "Test graficzny" = c(
+    paste0(round(100*sukces_ma1,2), "%"),
+    paste0(round(100*sukces_rw,2), "%"),
+    paste0(round(100*sukces_trend,2), "%")
+  ),
+  "Box-Pierce" = c(
+    paste0(round(100*BP_ma1,2), "%"),
+    paste0(round(100*BP_rw,2), "%"),
+    paste0(round(100*BP_trend,2), "%")
+  ),
+  "Ljung-Box" = c(
+    paste0(round(100*LB_ma1,2), "%"),
+    paste0(round(100*LB_rw,2), "%"),
+    paste0(round(100*LB_trend,2), "%")
+  ),
+  check.names = FALSE
+)
+
+kable(wyniki_modele,
+      caption = "Porównanie testów dla różnych modeli szeregów czasowych \\label{tab:3b.5}", align = "c")
+
+@
+
+
+W przypadku modelu MA(1) test graficzny odrzuca hipotezę białego szumu niemal zawsze, co wskazuje na jego dużą wrażliwość na obecność zależności w danych. Test Ljunga-Boxa również wykazuje wysoką moc, odrzucając hipotezę w większości przypadków, jednak z mniejszą częstotliwością niż test graficzny. Test Boxa-Pierce’a jest bardziej ostrożny i odrzuca hipotezę rzadziej.
+
+Dla błądzenia losowego, czyli klasycznego przykładu procesu niestacjonarnego, wszystkie testy działają tak samo, zawsze odrzucają hipotezę o białym szumie. Jest to wynik oczekiwany, ponieważ błądzenie losowe ma bardzo silną i łatwą do wykrycia zależność czasową, co powoduje, że wszystkie metody rozpoznają strukturę natychmiast.
+
+Analogiczna sytuacja pojawia się dla białego szumu z trendem liniowym. Zarówno podejście graficzne, jak i testy formalne widzą konsekwencje trendu, przez co wszystkie trzy testy zawsze odrzucają hipotezę białego szumu.
+
+Wspólnie wszystkie metody potwierdzają, że rozważane procesy nie spełniają warunków białoszumowości i są poprawnie identyfikowane.
+
+\subsubsection*{Podsumowanie}
+
+Analiza wykazała, że test graficzny jest bardziej podatny na zmiany parametrów eksperymentu i wykazuje większą zmienność w zależności od liczby powtórzeń, długości szeregu czy wartości maksymalnego opóźnienia. Testy formalne natomiast zachowują większą stabilność i utrzymują odsetek odrzuceń bliski nominalnemu poziomowi istotności, co czyni je bardziej przewidywalnymi i wiarygodnymi w praktycznej analizie. Zmiana rozkładu danych nie wpływa istotnie na wyniki testów formalnych, a jedynie w niewielkim stopniu na test graficzny, co potwierdza ich uniwersalność. Test graficzny cechuje się także dużą mocą wykrywania zależności w danych, co widać w przypadku procesów MA(1), błądzenia losowego czy białego szumu z trendem liniowym, gdzie niemal zawsze odrzuca hipotezę białego szumu. Test Ljunga-Boxa zazwyczaj odrzuca hipotezę białego szumu częściej niż test Boxa-Pierce’a, wykazując tym samym większą czułość na obecność zależności w danych, podczas gdy test Boxa-Pierce’a pozostaje mniej wrażliwy na słabsze korelacje.
+
+
+
+\section{Dekompozycja szeregów czasowych - eliminacja trendu i sezonowości}
+W tej części przeprowadzona zostanie analiza wybranego szeregu czasowego z zastosowaniem różnych metod jego dekompozycji. Celem dekompozycji jest usunięcie składowej trendu oraz sezonowości, co ma istotne znaczenie w dalszych etapach analizy i prognozowania. Analiza rozpoczyna się od graficznej oceny podstawowych właściwości szeregu, takich jak obecność trendu, sezonowości, zmienność wariancji oraz ewentualne obserwacje odstające. Następnie zastosowane i porównane zostają trzy główne klasy metod dekompozycji:
+\begin{itemize}
+\item dekompozycja oparta na ruchomej średniej przy użyciu funkcji \texttt{decompose()},
+\item dekompozycja oparta na modelu regresji przy użyciu funkccji \texttt{tslm()},
+\item dekompozycja STL przy użyciu funkcji \texttt{stl()}.
+\end{itemize}
+W każdej z metod analizowany jest wpływ doboru parametrów, takich jak wybór typu modelu, stopnia wielomianu czy parametrów wygładzających, na jakość dopasowania. Dodatkowo oceniany jest wpływ zastosowania transformacji Boxa-Coxa na poprawę jakości dekompozycji. Ostatecznym etapem analizy jest porównanie szeregów reszt uzyskanych z najlepszych metod dekompozycyjnych z szeregiem reszt otrzymanym poprzez różnicowanie danych. Pozwala to określić, która z metod prowadzi do uzyskania szeregu reszt o właściwościach stacjonarnych.
+\subsection{Wstępna analiza graficzna}
+<< wstepnaAnaliza, echo=FALSE, warning=FALSE, message=FALSE >>=
+dane <- austourists
+outliers_info <- tsoutliers(dane)
+liczba_outliers <- length(outliers_info$index)
+liczba_braki <- sum(is.na(dane))
+
+poczatek_roku <- start(dane)[1]
+koniec_roku <- end(dane)[1]
+
+@
+Analizę dekompozycji przeprowadzono dla szeregu czasowego \texttt{austourists} (dostępnego w pakiecie \texttt{fpp2}), który reprezentuje kwartalną liczbę turystów odwiedzających Australię w milionach. Szereg ten jest kompletny (liczba brakujących wartości wynosi \Sexpr{liczba_braki}), liczy \Sexpr{length(dane)} obserwacji i obejmuje okres od \Sexpr{poczatek_roku} do \Sexpr{koniec_roku}. W dalszej kolejności zostaną zaprezentowane wykresy ilustrujące przebieg szeregu, jego sezonowość, rozkład kwartalny oraz funkcje autokorelacji (ACF i PACF). 
+
+<< analizaGraficzna, echo=FALSE, warning=FALSE, message=FALSE, fig.cap="\\label{fig:autoplot}Liczba turystów w Australii w latach 1999–2016", fig.width=6, fig.height=3 >>=
+autoplot(dane) +
+  ggtitle("Liczba turystów w Australii") +
+  geom_line(colour = 'lightblue')+
+  ylab("Miliony osób") +
+  xlab("Rok") +
+  theme_minimal()
+@
+
+Rysunek \ref{fig:autoplot} przedstawia wyraźny trend rosnący oraz sezonowość kwartalną, charakterystyczną dla danych turystycznych.
+Wartość początkowa w 1999 roku wynosi około 30 milionów turystów rocznie, natomiast w 2015 roku osiąga około 66 milionów. Dane wykazują wyraźny charakter sezonowy z powtarzającymi się szczytami i dołkami w każdym roku kalendarzowym. Amplituda wahań sezonowych zwiększa się w czasie, co świadczy o umiarkowanym wzroście wariancji wraz ze wzrostem liczby turystów. 
+
+<< wykresSezonowy, echo=FALSE, warning=FALSE, message=FALSE, fig.cap="\\label{fig:seasonplot}Wykres sezonowy szeregu austourists", fig.width=7, fig.height=4 >>=
+ggseasonplot(dane) +
+  ggtitle("Sezonowy przebieg wartości szeregu") +
+  ylab("Miliony turystów")+
+  xlab ("Kwartał")+
+    theme_minimal()
+@
+\newpage
+Nasze wcześniejsze obserwacje potwierdza powyższy wykres (Rysunek \ref{fig:seasonplot}). Przedstawia on przebieg sezonowości w kolejnych latach. W każdym roku widoczny jest podobny kształt, z wyraźnym wzrostem liczby turystów w czwartym kwartale oraz utrzymaniem wysokiego poziomu w pierwszym kwartale, co odpowiada australijskiemu sezonowi letniemu od grudnia do lutego. Następnie liczba turystów spada w drugim i trzecim kwartale, czyli zimą, a wzorzec sezonowy pozostaje stabilny w czasie. Poziom całkowity liczby turystów systematycznie rośnie, co potwierdza istnienie trendu wzrostowego.
+<<wykresBoxplot, echo=FALSE, warning=FALSE, message=FALSE, fig.cap="\\label{fig:boxplot}Wykres pudełkowy dla szeregu austorists",  fig.width=6, fig.height=4>>=
+boxplot(dane ~ cycle(dane),
+        col = 'lightblue',
+        las = 1,
+        xlab = "Kwartał",
+        ylab = "Miliony osob",
+        main = "Rozkład kwartalny liczby turystów")
+
+@
+
+Analiza wykresu pudełkowego (Rysunek \ref{fig:boxplot}) potwierdza istnienie silnej i powtarzalnej sezonowości kwartalnej. Poziom mediany i rozrzut danych różnią się znacząco w zależności od kwartału. Najwyższy poziom mediany oraz największą zmienność wykazuje kwartał pierwszy, co wskazuje na okres szczytowego sezonu turystycznego. Z kolei kwartał drugi charakteryzuje się najniższą medianą oraz najmniejszym rozrzutem. Jednocześnie, wykres nie sugeruje występowania znaczących obserwacji odstających, co świadczy o stabilności kwartalnego wzorca w analizowanym okresie.
+<<acfPacf, echo=FALSE, warning=FALSE, message=FALSE, fig.width=10, fig.height=4, fig.cap="\\label{fig:acfPacf}Funkcje autokorelacji (ACF) i cząstkowej autokorelacji (PACF) dla szeregu austourists" >>=
+
+par(mfrow=c(1, 2))
+acf(dane, 
+    main = "ACF", 
+    xlab = "Opóźnienie (Lag)", 
+    ylab = "ACF",
+    col = "lightblue") 
+
+pacf(dane, 
+     main = "PACF", 
+     xlab = "Opóźnienie (Lag)", 
+     ylab = "PACF",
+     col = "lightblue")
+
+par(mfrow=c(1, 1)) 
+@
+
+Analiza wykresów funkcji autokorelacji (ACF) oraz cząstkowej autokorelacji (PACF) przedstawionych na Rysunku \ref{fig:acfPacf} potwierdza, że szereg czasowy \texttt{austourists} jest wyraźnie niestacjonarny i zawiera zarówno składową trendu, jak i sezonowości. Powolny spadek wartości ACF na małych opóźnieniach świadczy o obecności trendu, ponieważ dla szeregu stacjonarnego autokorelacje powinny szybko zanikać. Dodatkowo widoczne są silne, regularne piki na opóźnieniach odpowiadających długości sezonu ($k = 1, 2, 3, 4$), co jednoznacznie wskazuje na sezonowość kwartalną.
+Wykres PACF również wspiera wniosek o niestacjonarności. Dominujący pik na pierwszym opóźnieniu ($k=1$) świadczy o silnej autokorelacji pierwszego rzędu, typowej dla szeregów z rosnącym trendem. Kolejne wartości PACF opadają szybciej niż w przypadku ACF, lecz nadal pozostają istotne na opóźnieniach związanych z sezonowością. Oznacza to, że zarówno trend, jak i sezonowość pozostają silnie obecne w analizowanym szeregu.
+
+\subsubsection*{Podsumowanie wstępnej analizy graficznej}
+
+Wstępna analiza graficzna szeregu czasowego \texttt{austourists} (Rysunek \ref{fig:autoplot}) jednoznacznie wykazała, że dane charakteryzują się dwoma głównymi składowymi niestacjonarności, czyli rosnącym trendem oraz silną sezonowością kwartalną. Wykres sezonowy (Rysunek \ref{fig:seasonplot}) oraz wykres pudełkowy (Rysunek \ref{fig:boxplot}) potwierdzają stabilny wzorzec sezonowy, w którym pierwszy kwartał osiąga najwyższe mediany. Co więcej, amplituda wahań sezonowych rośnie w czasie (Rysunek \ref{fig:autoplot}), co sugeruje, że w dalszych analizach model multiplikatywny może być bardziej adekwatny niż addytywny. Analiza korelacyjna (Rysunek \ref{fig:acfPacf}) potwierdza te obserwacje. W świetle tych wniosków, konieczne jest zastosowanie metod dekompozycji (lub różnicowania) w celu uzyskania stacjonarnego szeregu reszt.
+
+\subsection{Metody dekompozycji szeregu czasowego}
+Kolejny etap pracy obejmuje zastosowanie i porównanie trzech wiodących podejść do dekompozycji szeregów czasowych, opertej na ruchomej średniej, regresji oraz STL. Dla każdej z metod przeprowadzona zostanie szczegółowa analiza wyodrębnionych składowych oraz ich wpływu na jakość dopasowania do szeregu.
+
+\subsubsection{Dekompozycja na podstawie ruchomej średniej}
+Pierwszą z analizowanych metod dekompozycji jest metoda oparta na ruchomej średniej, realizowana za pomocą funkcji \texttt{decompose()}. Metoda ta zakłada, że dekompozycję szeregu czasowego $X_t$ możemy przedstawić jako rozkład na trzy podstawowe składowe: sezonową ($s_t$), trend długoterminowy ($m_t$) oraz zakłócenie losowe ($Z_t$)
+
+W analizie porównujemy dwa podstawowe modele dekompozycji, czyli  model addytywny, który zakłada stałą amplitudę wahań, oraz model multiplikatywny, który zakłada, że wahania sezonowe rosną proporcjonalnie do poziomu trendu.
+
+\subsubsection*{Model addytywny}
+Model addytywny zakłada, że składowe szeregu $X_t$ sumują się w następujący sposób:
+\begin{equation*} 
+X_t = s_t + m_t + Z_t 
+\end{equation*}
+Poniższe wykresy prezentują szczegółową analizę dekompozycji szeregu czasowego \texttt{austourists} przy użyciu modelu addytywnego. Na pierwszym wykresie (Rysunek \ref{fig:dekomp_add}) przedstawiono poszczególne składowe szeregu, czyli trend, sezonowość oraz reszty. Kolejne wykresy umożliwiają ocenę stacjonarności reszt i wizualizację indeksów sezonowości.
+
+<< dekomp_add_plot, echo=FALSE, warning=FALSE, message=FALSE, fig.width=6, fig.height=4, fig.cap="\\label{fig:dekomp_add}Dekompozycja addytywna szeregu czasowego" >>=
+# Dekompozycja addytywna
+dekomp.add <- decompose(austourists, type = "additive")
+dekomp.add.trend <- dekomp.add$trend
+dekomp.add.sezonowosc <- dekomp.add$seasonal
+dekomp.add.reszty <- dekomp.add$random
+autoplot(dekomp.add) + 
+  labs(title = "Dekompozycja addytywna szeregu czasowego")+ 
+  theme_minimal()
+@
+
+<<acfPacfAdd, echo=FALSE, warning=FALSE, message=FALSE, fig.width=10, fig.height=4, fig.cap="\\label{fig:acfPacf1}Funkcje autokorelacji (ACF) i cząstkowej autokorelacji (PACF) dla szeregu austourists dla reszt z dekompozycji addytywnej" >>=
+dekomp.add.reszty<- na.omit(dekomp.add.reszty)
+par(mfrow=c(1, 2))
+acf(dekomp.add.reszty, 
+    main = "ACF dla reszt", 
+    xlab = "Opóźnienie (Lag)", 
+    ylab = "ACF",
+    col = "lightblue") 
+
+pacf(dekomp.add.reszty, 
+     main = "PACF dla reszt", 
+     xlab = "Opóźnienie (Lag)", 
+     ylab = "PACF",
+     col = "lightblue")
+
+par(mfrow=c(1, 1)) 
+@
+
+<< sezonaddbar, echo=FALSE, warning=FALSE, message=FALSE, fig.width=5, fig.height=3, fig.cap="\\label{fig:sezonaddbar}Wykres słupkowy indeksów sezonowości dla modelu addytywnego" >>=
+ind.add.sezon <- dekomp.add$figure 
+maks_abs <- max(abs(ind.add.sezon))
+granica_y <- maks_abs * 1.1 
+zakres_y <- c(-granica_y, granica_y) 
+
+barplot(ind.add.sezon, 
+        names = paste0("Q", 1:4), 
+        las = 2,
+        col = "lightblue", 
+        main = "Indeksy sezonowości - model addytywny",
+        ylab = "Indeks sezonowości",
+        ylim = zakres_y) 
+
+@
+
+Przedstawiony wykres (Rysunek \ref{fig:dekomp_add}) ilustruje dekompozycję dla naszych danych przy użyciu modelu addytywnego. W górnym panelu zaprezentowano oryginalny szereg czasowy, w którym widoczny jest wyraźny trend wzrostowy oraz silna sezonowość. W panelu trendu obserwujemy systematyczny, długoterminowy wzrost liczby turystów odwiedzających Australię. Panel sezonowy pokazuje cykliczne wahania powtarzające się co kwartał. Analiza reszt pokazuje, że ich wariancja nie jest stała. Zmienność jest wyraźnie większa na początku i końcu szeregu, a mniejsza w jego środkowej części. Regularne układy obserwowane w resztach wskazują, że część sezonowości pozostała w danych.
+
+Analiza funkcji autokorelacji (Rysunek \ref{fig:acfPacf1}) pokazuje, że wartości ACF wygasają powoli, co jest typową cechą szeregu niestacjonarnego. Obserwowane wysokie autokorelacje na wielu opóźnieniach sugerują, że w resztach nadal obecne są struktury systematyczne, zarówno trendowe, jak i sezonowe. Wskazuje to, że zastosowana dekompozycja addytywna nie usunęła w pełni zależności czasowych, a otrzymane reszty nie spełniają warunku białego szumu.
+Cząstkowa funkcja autokorelacji (PACF) również wykazuje istotne wartości na kilku pierwszych lagach, co dodatkowo potwierdza, że reszty zachowują strukturę, która powinna zostać wyeliminowana przy poprawnej dekompozycji.
+
+Z kolei analiza wykresu słupkowego indeksów sezonowości (Rysunek \ref{fig:sezonaddbar}) pokazuje wyraźną asymetrię sezonową. Najwyższy wzrost liczby turystów występuje w Q1 (około 10 mln), spadek w Q2 (około -10 mln), a w pozostałych kwartałach wpływ sezonowości jest minimalny. Wnioskuje się, że sezonowość w szeregu ma wyraźnie asymetryczny charakter, z dominującym wzrostem w Q1 i spadkiem w Q2.
+
+\subsubsection*{Model multiplikatywny}
+W modelu multiplikatywnym zakłada się, że szereg czasowy $X_t$ można przedstawić jako iloczyn trzech składowych: sezonowej ($s_t$), trendu ($m_t$) oraz zakłócenia losowego ($Z_t$):
+
+\begin{equation*}
+X_t = s_t \cdot m_t \cdot Z_t
+\end{equation*}
+
+W dalszej części omówione zostaną wykresy analogiczne do przedstawionych dla dekompozycji addytywnej, czyli dekompozycja szeregu na poszczególne składowe (trend, sezonowość, reszty), analiza funkcji autokorelacji reszt (ACF i PACF) oraz wykres słupkowy indeksów sezonowości.
+
+<< dekomp_mul_plot, echo=FALSE, warning=FALSE, message=FALSE, fig.width=6, fig.height=4, fig.cap="\\label{fig:dekomp_mul}Dekompozycja multiplikatywna szeregu austourists" >>=
+dekomp.mul <- decompose(austourists, type = "multiplicative")
+dekomp.mul.trend <- dekomp.mul$trend
+dekomp.mul.sezonowosc <- dekomp.mul$seasonal
+dekomp.mul.reszty <- dekomp.mul$random
+ind.mul.sezon <- dekomp.mul$figure
+autoplot(dekomp.mul) + 
+  labs(title = "Dekompozycja multiplikatywna szeregu austourists") + 
+  theme_minimal()
+@
+
+
+<< acfpacf_mul_reszty, echo=FALSE, warning=FALSE, message=FALSE, fig.width=10, fig.height=4, fig.cap="\\label{fig:acfpacf_mul}Funkcje autokorelacji (ACF) i cząstkowej autokorelacji (PACF) dla reszt z dekompozycji multiplikatywnej" >>=
+
+reszty_mul_kompletne <- na.omit(dekomp.mul.reszty)
+
+par(mfrow=c(1, 2))
+
+acf(reszty_mul_kompletne,
+    main = "ACF dla reszt",
+     col = "lightblue",
+    xlab = "Opóźnienie (Lag)",
+    ylab = "ACF")
+
+pacf(reszty_mul_kompletne,
+     main = "PACF dla reszt",
+      col = "lightblue",
+     xlab = "Opóźnienie (Lag)",
+     ylab = "PACF")
+
+par(mfrow=c(1, 1))
+@
+
+
+<< sezon_mul_bar, echo=FALSE, warning=FALSE, message=FALSE, fig.width=5, fig.height=3, fig.cap="\\label{fig:sezon_mul_bar}Wykres słupkowy indeksów sezonowości (współczynników) dla modelu multiplikatywnego" >>=
+
+barplot(ind.mul.sezon, 
+        names = paste0("Q", 1:4), 
+        las = 2,
+        col = "lightblue", 
+        main = "Indeksy sezonowości - model multiplikatywny",
+        ylab = "Współczynnik sezonowości"
+        ) 
+
+abline(h = 1, col = "red", lwd = 1.5)
+
+@
+
+Analiza Rysunku $\ref{fig:dekomp_mul}$ potwierdza obecność wyraźnego trendu wzrostowego oraz silnej sezonowości w oryginalnym szeregu. Kluczową różnicą w stosunku do dekompozycji addytywnej jest analiza reszt. W tym przypadku, reszty charakteryzują się wariancją, która jest znacznie bardziej jednorodna w całym okresie obserwacji, może to świadczyć o tym, że zastosowana dekompozycja mogła poprawnie wyeliminować struktury systematyczne.
+
+Z kolei, analiza reszt z dekompozycji multiplikatywnej (Rysunek $\ref{fig:acfpacf_mul}$) ujawnia znaczącą poprawę właściwości statystycznych w porównaniu z resztami uzyskanymi z modelu addytywnego. Funkcja autokorelacji charakteryzuje się szybszym zanikaniem wartości, a także wykazuje mniej wyraźne wzorce sezonowe, choć nadal możliwe jest zaobserwowanie słabych elementów struktury czasowej. Ponadto, wariancja reszt jest zauważalnie bardziej jednorodna w czasie. Co może być potwierdzeniem trafności wyboru modelu multiplikatywnego.
+
+Ostatni wykres słupkowy indeksów sezonowości dla modelu multiplikatywnego (Rysunek $\ref{fig:sezon_mul_bar}$) pokazuje, że największy wpływ na szereg ma kwartał pierwszy, z współczynnikiem około 1.2, natomiast najniższy wpływ notuje kwartał drugi, z współczynnikiem około 0.7. Kwartały Q3 i Q4 mają neutralny lub lekko dodatni wpływ na dynamikę szeregu. Czerwona linia na wykresie odpowiadająca neutralnemu wpływowi sezonowości, dzięki czemu łatwo można ocenić, które kwartały powodują wzrost lub spadek wartości szeregu względem trendu.
+
+\subsubsection{Dekompozycja na podstawie modelu regresji}
+W tej części przeprowadzona zostanie dekompozycja szeregu \texttt{austourists} z wykorzystaniem modelu regresji szeregów czasowych. Regresja szeregów czasowych polega na modelowaniu wartości szeregu jako funkcji wybranych zmiennych objaśniających, takich jak trend czasowy oraz sezonowość. Nasza analiza obejmuje cztery warianty modelu:
+\begin{itemize}
+\item \texttt{tslm0}: regresja względem samego trendu liniowego,
+\item \texttt{tslm1}: regresja uwzględniająca trend liniowy i efekt sezonowy,
+\item \texttt{tslm2}: regresja z trendem kwadratowym oraz sezonowością,
+\item \texttt{tslm3}: regresja z trendem w postaci wielomianu trzeciego stopnia oraz sezonowością.
+\end{itemize}
+Dla każdego modelu obliczone zostaną reszty, a następnie przeprowadzona ich analiza funkcji ACF i PACF. Dodatkowo obliczane są współczynniki determinacji $R^2$, które informują o jakości dopasowania modelu. Celem jest ocena, w jakim stopniu poszczególne modele eliminują trend i sezonowość oraz określenie, które reszty najlepiej spełniają warunki stacjonarności.
+
+
+
+<<acfpacf_tslm_combined, echo=FALSE, warning=FALSE, message=FALSE, fig.width=10, fig.height=12, fig.cap="\\label{fig:acfpacf_tslm}Funkcje autokorelacji (ACF) i cząstkowej autokorelacji (PACF) reszt modeli regresji TSLM">>=
+
+tslm0 <- tslm(austourists ~ trend)
+tslm1 <- tslm(austourists ~ trend + season)
+tslm2 <- tslm(austourists ~ season + trend + I(trend^2))
+tslm3 <- tslm(austourists ~ season + poly(trend, degree=3))
+
+reszty0 <- na.omit(residuals(tslm0))
+reszty1 <- na.omit(residuals(tslm1))
+reszty2 <- na.omit(residuals(tslm2))
+reszty3 <- na.omit(residuals(tslm3))
+
+par(mfrow=c(4, 2))
+acf(reszty0,
+    main="ACF reszt tslm0",
+    col="lightblue",
+    xlab="Opóźnienie (Lag)",
+    ylab="ACF")
+
+pacf(reszty0,
+    main="PACF reszt tslm0",
+    col="lightblue",
+    xlab="Opóźnienie (Lag)",
+    ylab="PACF")
+
+acf(reszty1,
+    main="ACF reszt tslm1",
+    col="lightblue",
+    xlab="Opóźnienie (Lag)",
+    ylab="ACF")
+
+pacf(reszty1,
+    main="PACF reszt tslm1",
+    col="lightblue",
+    xlab="Opóźnienie (Lag)",
+    ylab="PACF")
+
+acf(reszty2,
+    main="ACF reszt tslm2",
+    col="lightblue",
+    xlab="Opóźnienie (Lag)",
+    ylab="ACF")
+
+pacf(reszty2,
+    main="PACF reszt tslm2",
+    col="lightblue",
+    xlab="Opóźnienie (Lag)",
+    ylab="PACF")
+
+
+acf(reszty3,
+    main="ACF reszt tslm3",
+    col="lightblue",
+    xlab="Opóźnienie (Lag)",
+    ylab="ACF")
+
+pacf(reszty3,
+    main="PACF reszt tslm3",
+    col="lightblue",
+    xlab="Opóźnienie (Lag)",
+    ylab="PACF")
+
+par(mfrow=c(1, 1))
+@
+Analiza modeli regresyjnych na podstawie powyższego wykresy (Rysunek $\ref{fig:acfpacf_tslm}$) wykazuje wyraźną poprawę dopasowania wraz ze wzbogacaniem struktury modelu. Model liniowy z samym trendem osiąga współczynnik determinacji $R^2 = 0.6648$, jednak reszty (w szczególności dla opóźnień równych 1, 2, 3 i 4)  wyraźnie przekraczają przedziały ufności, co świadczy o niewystarczającym uchwyceniu dynamiki szeregu. Rozszerzenie modelu o sezonowość spowodowało znaczący wzrost $R^2$ do wartości 0.9459, co przekłada się na wyjaśnienie około 94,6\% zmienności danych. Reszty stają się mniej zależne od poprzednich obserwacji, choć nadal widoczne są pewne regularności.
+
+Wprowadzenie kwadratowego składnika trendu w modelu \texttt{tsml2} podniosi współczynnik determinacji do $R^2 = 0.9596$, umożliwiając wyjaśnienie około 96\% zmienności danych. Wszystkie współczynniki trendu i sezonowe się istotne statystycznie, a analiza reszt wykazuje mniejsze autokorelacje, w porównanu do poprzedniego modelu, co sugeruje, że struktura trendu została dobrze wychwycona. Zastosowanie trendu sześciennego w modelu \texttt{tsml3} nie przyniosi istotnej poprawy dopasowania ($R^2 = 0.9596$), a współczynnik przy składniku sześciennym jest nieistotny, natomiast reszty zachowują się podobnie jak w modelu kwadratowym. Dokładne wartości współczynników $R^2$, przedstawione są w dalszej części analizy (Tabela~$\ref{tab:tslmr2}$), gdzie dodatkowo porównano je z danymi po transformacji Boxa-Coxa.
+
+Na tej podstawie stwierdza się, że model z trendem kwadratowym i sezonowością stanowi 
+najbardziej uzasadniony wybór dla analizowanego szeregu. Zapewnia wysokie dopasowanie 
+i ogranicza autokorelację reszt, bez potrzeby dalszego zwiększania stopnia wielomianu trendu.
+\subsubsection{Dekompozycja STL}
+Dekompozycja STL jest zaawansowaną, odporną metodą dekompozycji szeregów czasowych, która wykorzystuje regresję lokalną do estymacji składowej trendu i sezonowości. STL jest elastyczna, pozwala na niezależne określenie gładkości trendu i sezonowości, a także jest odporna na wartości odstające. Ma charakter addatywny, analogicznie do klasycznego modelu addytywnego.
+<<stl_plot, echo=FALSE, warning=FALSE, message=FALSE,fig.cap="\\label{fig:stlsimple}Dekompozycja STL szeregu liczby turystów w Australii (trend, sezonowość, reszty)",fig.width=5, fig.height=3>>=
+
+stl.1 <- stl(austourists, s.window = "periodic")
+
+trend <- trendcycle(stl.1)
+sezon <- seasonal(stl.1)
+reszty <- remainder(stl.1)
+
+autoplot(cbind(trend, sezon, reszty), facet=TRUE) +
+  theme_minimal() +
+  labs(y="Wartość", x="Czas")
+@
+
+Wykres dekompozycji STL (Rysunek \ref{fig:stlsimple}) na szeregu \texttt{austourists} potwierdza, że trend jest nieliniowy i gładki, a sezonowość wykazuje cykliczne wahania kwartalne. Podobnie jak w przypadku klasycznej dekompozycji addytywnej, panel reszt  ujawnia niejednorodną wariancję (zmienność jest większa na początku i końcu szeregu). Ta cecha reszt wskazuje, że chociaż STL jest metodą elastyczną, model addatywny jest nieadekwatny dla tego szeregu. Sugeruje to konieczność zastosowania transformacji Boxa-Coxa  na danych wejściowych, aby ustabilizować wariancję przed ponowną dekompozycją STL, bądź wprowadzenia zmian w domyślnych parametrach funkcji \texttt{stl}.
+
+\subsection{Jakość dopasowania poszczególnych modeli dekompozycji}
+W niniejszej podsekcji przeprowadzona zostanie wizualna i ilościowa ocena efektywności różnych metod dekompozycji i regresji zastosowanych do wybranego szeregu . Celem jest formalne porównanie dopasowania najlepszych modeli dekompozycyjnych (addytywnego i multiplikatywnego) oraz regresyjnych (o różnym stopniu wielomianu), a także elastycznej dekompozycji STL.
+<<dekomp_plot, echo=FALSE, warning=FALSE, message=FALSE,fig.cap="\\label{fig:dekomp}Porównanie dopasowania dekompozycji addytywnej i multiplikatywnej dla szeregu liczby turystów",fig.width=8, fig.height=4>>=
+dekomp.add <- decompose(dane, type="additive")
+fit.add <- dekomp.add$trend + dekomp.add$seasonal
+
+dekomp.mul <- decompose(dane, type="multiplicative")
+fit.mul <- dekomp.mul$trend * dekomp.mul$seasonal
+
+# Ramka danych z numeric i czasem
+df <- data.frame(
+  czas = time(dane),
+  dane = as.numeric(dane),
+  fit_add = as.numeric(fit.add),
+  fit_mul = as.numeric(fit.mul)
+)
+
+ggplot(df, aes(x=czas)) +
+  geom_line(aes(y=dane, colour='Oryginalne'), size=1) + 
+  geom_line(aes(y=fit_add, colour='Addytywny'), size=1) + 
+  geom_line(aes(y=fit_mul, colour='Multiplikatywny'), size=1) + 
+  scale_colour_manual(values = c("Oryginalne" = "black", 
+                                 "Addytywny" = "lightblue", 
+                                 "Multiplikatywny" = "pink")) + 
+  theme_minimal() +
+  labs(y="Liczba turystów (w mln osób)", 
+       x="Czas",
+       colour="Model",
+       title="Porównanie dopasowań dekompozycji addytywnej i multiplikatywnej")
+
+@
+Wizualna analiza wykresu, porównującego dopasowanie dekompozycji addytywnej i multiplikatywnej (Rysunek $\ref{fig:dekomp}$), jednoznacznie wskazuje na wyższą adekwatność modelu multiplikatywnego w opisie dynamiki szeregu. W miarę narastania trendu (wzrostu liczby turystów) amplituda wahań sezonowych w oryginalnym szeregu systematycznie rośnie. Model addytywny, który zakłada stałą, bezwzględną wielkość wahań, jest konsekwentnie niedoszacowany w późniejszym okresie, gdzie wahania są największe. Z kolei model multiplikatywny, zakładający, że wielkość wahań jest proporcjonalna do poziomu trendu, znacznie lepiej wyłapuje i naśladuje rosnącą amplitudę wariancji w całym okresie. To wizualne potwierdzenie, że model multiplikatywny wierniej odwzorowuje rosnącą w czasie amplitudę wahań, jest spójne z wcześniejszą analizą reszt (Rysunek $\ref{fig:dekomp_mul}$),  co czyni dekompozycję multiplikatywną modelem preferowanym.
+
+<<tslm_wszystkie_plot, echo=FALSE, warning=FALSE, message=FALSE, fig.cap="\\label{fig:tslmAll}Porównanie dopasowań czterech modeli tslm dla liczby turystów w Australii (1999–2016)", fig.width=8, fig.height=4>>=
+tslm1 <- tslm(austourists ~ trend + season)
+tslm2 <- tslm(austourists ~ season + trend + I(trend^2))
+tslm3 <- tslm(austourists ~ season + poly(trend, degree=3))
+
+df <- data.frame(
+  czas = time(austourists),
+  dane = as.numeric(austourists),
+  fit_liniowy = as.numeric(fitted(tslm1)),
+  fit_kwadratowy = as.numeric(fitted(tslm2)),
+  fit_stopien3 = as.numeric(fitted(tslm3))
+)
+
+ggplot(df, aes(x=czas)) +
+  geom_line(aes(y=dane, colour='Oryginalne'), size=1) + 
+  geom_line(aes(y=fit_liniowy, colour='TSLM Liniowy'), size=1) + 
+  geom_line(aes(y=fit_kwadratowy, colour='TSLM Kwadratowy'), size=1) + 
+  geom_line(aes(y=fit_stopien3, colour='TSLM Stopień 3'), size=1) + 
+  scale_colour_manual(values = c("Oryginalne" = "black", 
+                                 "TSLM Liniowy" = "lightblue", 
+                                 "TSLM Kwadratowy" = "thistle",
+                                 "TSLM Stopień 3" = "pink")) + 
+  theme_minimal() +
+  labs(y="Liczba turystów (w mln osób)", 
+       x="Czas",
+       colour="Model Regresyjny", 
+       title="Porównanie dopasowania dodeli TSLM o różnym stopniu wielomianu")
+@
+
+Rysunek $\ref{fig:tslmAll}$ przedstawia wizualne porównanie jakości dopasowania modeli regresji szeregów czasowych  z trendami o różnym stopniu wielomianu. Pominięto tutaj model $\texttt{tslm0}$, ponieważ jego dopasowanie, z uwagi na brak uwzględnienia sezonowości i nieliniowości trendu, było nieadekwatne. Porównanie koncentruje się na modelach z uwzględnioną sezonowością. Model liniowy, systematycznie niedoszacowuje rzeczywistego tempa wzrostu szeregu, szczególnie w późniejszym okresie obserwacji. Zarówno model kwadratowy , jak i model trzeciego stopnia znacząco poprawiają dopasowanie. Wizualna różnica w dopasowaniu między modelem kwadratowym a modelem trzeciego stopnia jest niezauważalna. Fakt ten sugeruje, że dodanie stopnia trzeciego nie przekłada się na istotną poprawę jakości dopasowania, co czyni model kwadratowy modelem preferowanym z perspektywy regresji.
+<<stl_fit_plot_simple, echo=FALSE, warning=FALSE, message=FALSE,fig.cap="\\label{fig:stlFitSimple}Dopasowanie dekompozycji STL dla szeregu liczby turystów",fig.width=7, fig.height=3>>=
+stl.1 <- stl(dane, s.window="periodic")
+fit.stl.1 <- trendcycle(stl.1) + seasonal(stl.1)
+
+df_stl <- data.frame(
+  Czas = time(dane),
+  Dane = as.numeric(dane),
+  Dopasowanie = as.numeric(fit.stl.1)
+)
+
+
+ggplot(df_stl, aes(x=Czas)) +
+  geom_line(aes(y=Dane, colour='Oryginalne'), size=1) + 
+  geom_line(aes(y=Dopasowanie, colour='STL'), size=1) + 
+  scale_colour_manual(values = c("Oryginalne" = "black", 
+                                 "STL" = "lightblue"))+ 
+  theme_minimal() +
+  labs(y="Liczba turystów", x="Czas", colour="Model")
+@
+Rysunek $\ref{fig:stlFitSimple}$ przedstawia dopasowanie dekompozycji STL do oryginalnego szeregu. Model STL skutecznie odwzorowuje zarówno nieliniowy trend wzrostowy, jak i silne wahania sezonowe. Jednak ze względu na addytywny charakter domyślnej implementacji, model STL zakłada stałą amplitudę wahań, co jest problematyczne dla szeregów z rosnącą zmiennością. W efekcie, dopasowanie jest nieco przesunięte w górę przy niższych wartościach na początku szeregu (ok. 2000 rok), oraz niedoszacowane przy najwyższych wartościach na końcu szeregu (ok. 2015 rok). Ta niezdolność do skorygowania rosnącej wariancji wahań sugeruje, że model addytywny jest nieoptymalny.
+
+<<porownanie_fit, echo=FALSE, warning=FALSE, message=FALSE,fig.cap="\\label{fig:porownanie}Porównanie najlepszych dopasowań dla szeregu liczby turystów",fig.width=8, fig.height=4>>=
+fit.tslm.2 <- fitted(tslm2)
+fit.dekomp.mul <- dekomp.mul$trend * dekomp.mul$seasonal
+fit.stl.1 <- trendcycle(stl.1) + seasonal(stl.1)
+
+df_fit <- data.frame(
+  Czas = time(dane),
+  Dane = as.numeric(dane),
+  DekMul = as.numeric(fit.dekomp.mul),
+  TSLM2 = as.numeric(fit.tslm.2),
+  STL = as.numeric(fit.stl.1)
+)
+
+ggplot(df, aes(x=czas)) +
+  geom_line(aes(y=dane, colour='Oryginalne'), size=1) +
+  geom_line(aes(y=fit.dekomp.mul, colour='Dek. multiplikatywna'), size=1) +
+  geom_line(aes(y=fit.tslm.2, colour='TSLM Stopień 2'), size=1) +
+  geom_line(aes(y=fit.stl.1, colour='STL'), size=1) +
+  scale_colour_manual(values = c("Oryginalne" = "black",
+                                 "Dek. multiplikatywna" = "lightblue",
+                                 "TSLM Stopień 2" = "pink",
+                                 "STL" = "thistle")) +
+  theme_minimal() +
+  labs(y="Liczba turystów (w mln osób)",
+       x="Czas",
+       colour="Model",
+       title="Porównanie najlepszych dopasowań szeregów czasowych")
+@
+Zbiorcze porównanie najlepszych modeli dekompozycyjnych i regresyjnych, zaprezentowane na Rysunku \ref{fig:porownanie}, pozwala na sformułowanie ostatecznych wniosków dotyczących charakteru szeregu \texttt{austourists}. Analiza objęła trzy reprezentatywne metody, czyli klasyczną dekompozycję multiplikatywną, regresję z trendem kwadratowym oraz addytywną dekompozycję.  Model przy użyciu funkcji \texttt{stl} okazał się najmniej adekwatny, ponieważ ze względu na stałą amplitudę wahań sezonowych, systematycznie niedoszacowuje pików w końcowej, bardziej zmiennej części szeregu. Z kolei zarówno dekompozycja multiplikatywna, jak i \texttt{tslm2} wykazują najlepszą zdolność do wyłapywania rosnącej wariancji. W kontekście szeregu \texttt{austourists}, kluczowe jest uwzględnienie rosnącej, proporcjonalnej wariancji wahań sezonowych, co czyni model multiplikatywny najbardziej adekwatnym modelem bazowym.
+\subsection{Wybór parametrów danej metody dekompozycji}
+W poprzednich sekcjach analizowano jakość dopasowania zarówno klasycznych dekompozycji (addytywnej i multiplikatywnej), jak i regresji szeregów czasowych, koncentrując się na wyborze odpowiedniego typu modelu i stopnia wielomianu trendu.
+Niniejsza podsekcja koncentruje się na metodzie STL, która, jako najbardziej elastyczna, wymaga precyzyjnego dostrojenia parametrów. Celem jest ocena wpływu kluczowych okien wygładzających ($\texttt{s.window}$ i $\texttt{t.window}$) na ostateczne dopasowanie modelu do szeregu \texttt{austourists}. Przeanalizowano cztery warianty parametrów, aby wizualnie określić, które ustawienia prowadzą do najlepszego balansu między gładkością trendu a precyzją odwzorowania sezonowości i szumu.
+<<stl_param, echo=FALSE, warning=FALSE, message=FALSE, fig.cap="\\label{fig:stlparam}Porównanie czterech dopasowań STL",fig.width=10, fig.height=8>>=
+# STL 1 – s.window = "periodic" (domyślny)
+stl.1 <- stl(dane, s.window = "periodic")
+fit.stl.1 <- trendcycle(stl.1) + seasonal(stl.1)
+
+# STL 2 – s.window = 5
+stl.2 <- stl(dane, s.window = 5)
+fit.stl.2 <- trendcycle(stl.2) + seasonal(stl.2)
+
+# STL 3 – s.window = 3
+stl.3 <- stl(dane, s.window = 3)
+fit.stl.3 <- trendcycle(stl.3) + seasonal(stl.3)
+
+# STL 4 – s.window = 3, t.window = 5
+stl.4 <- stl(dane, s.window = 3, t.window = 5)
+fit.stl.4 <- trendcycle(stl.4) + seasonal(stl.4)
+
+df1 <- data.frame(Czas = time(dane), Dane = as.numeric(dane), Dopasowanie = as.numeric(fit.stl.1))
+df2 <- data.frame(Czas = time(dane), Dane = as.numeric(dane), Dopasowanie = as.numeric(fit.stl.2))
+df3 <- data.frame(Czas = time(dane), Dane = as.numeric(dane), Dopasowanie = as.numeric(fit.stl.3))
+df4 <- data.frame(Czas = time(dane), Dane = as.numeric(dane), Dopasowanie = as.numeric(fit.stl.4))
+
+
+plot_stl <- function(df, tytul) {
+  ggplot(df, aes(x=Czas)) +
+    geom_line(aes(y=Dane), colour="black", size=1) +
+    geom_line(aes(y=Dopasowanie), colour="skyblue", size=1) +
+    theme_minimal() +
+    labs(y="Liczba turystów", x="Czas", title=tytul)
+}
+
+
+p1 <- plot_stl(df1, "STL 1 – s.window = 'periodic'")
+p2 <- plot_stl(df2, "STL 2 – s.window = 5")
+p3 <- plot_stl(df3, "STL 3 – s.window = 3")
+p4 <- plot_stl(df4, "STL 4 – s.window = 3, t.window = 5")
+
+grid.arrange(p1, p2, p3, p4, ncol=2, nrow=2)
+@
+Analiza dekompozycji STL przedstawionej na Rysunku \ref{fig:stlparam} pozwala ocenić, w jaki sposób dobór parametrów wpływa na sposób wydzielania trendu oraz komponentu sezonowego w szeregu \texttt{austourists}. Wariant STL z parametrem \texttt{s.window = "periodic"} prowadzi do najbardziej sztywnego dopasowania sezonowości, zakładając jej identyczny przebieg w każdym roku. Skutkuje to wyraźnymi, powtarzalnymi szczytami i dołkami, co podkreśla dominujący charakter sezonowości przy jednocześnie stosunkowo gładkim trendzie.
+Z kolei wariant z \texttt{s.window = 5} pozwala na nieco większą elastyczność sezonowości, która może stopniowo zmieniać swoją amplitudę w czasie. Szczyty i minima stają się bardziej wygładzone, a dopasowanie mniej „sztywne” niż w przypadku ustawienia okresowego.
+Jeszcze większą swobodę komponentowi sezonowemu zapewnia parametr \texttt{s.window = 3}. Sezonowość staje się w tym wariancie najbardziej elastyczna, reagując na lokalne fluktuacje w danych. W rezultacie widoczne są subtelne nierówności w amplitudzie sezonowej, co może odzwierciedlać rzeczywiste zmiany.
+Ostatni wariant, łączący \texttt{s.window = 3} z dodatkowym wygładzeniem trendu poprzez \texttt{t.window = 5}, stanowi najbardziej zrównoważone podejście. Trend jest w nim płynny i pozbawiony nadmiernego szumu, a jednocześnie zachowana zostaje elastyczna struktura sezonowości. W efekcie uzyskuje się dekompozycję, która dobrze oddaje zarówno długoterminowy rozwój szeregu, jak i jego regularne, kwartalne wahania.
+
+<<stl_sezon_autoplot, echo=FALSE, warning=FALSE, message=FALSE, fig.cap="\\label{fig:stlsezonautoplot}Część sezonowa dla różnych dekompozycji STL", fig.width=6, fig.height=3>>=
+stl.1.seasonal <- ts(seasonal(stl.1), start=start(dane), frequency=frequency(dane))
+stl.2.seasonal <- ts(seasonal(stl.2), start=start(dane), frequency=frequency(dane))
+stl.3.seasonal <- ts(seasonal(stl.3), start=start(dane), frequency=frequency(dane))
+stl.4.seasonal <- ts(seasonal(stl.4), start=start(dane), frequency=frequency(dane))
+
+sezon_ts <- ts.union(stl.1.seasonal, stl.2.seasonal, stl.3.seasonal, stl.4.seasonal)
+
+autoplot(sezon_ts, facet = TRUE, lwd = 0.5) +
+  theme_minimal() +
+  labs(title="Część sezonowa dla różnych parametrów dla dekompozycji STL",
+       y="", x="Czas (lata)")
+@
+
+Rysunek \ref{fig:stlsezonautoplot} przedstawia komponent sezonowy uzyskany z dekompozycji STL dla czterech wariantów metody, stanowiąc uzupełnienie obserwacji z Rysunku \ref{fig:stlparam}. Wariant z parametrem \texttt{s.window = "periodic"} generuje niemal stały, corocznie powtarzalny wzorzec sezonowy, odpowiadający sztywnemu ujęciu sezonowości. Przy \texttt{s.window = 5} amplituda wahań zaczyna się łagodnie zmieniać, a przy \texttt{s.window = 3} sezonowość staje się wyraźnie bardziej elastyczna i reaguje na lokalne zaburzenia, widoczne m.in. w latach 2001–2002. Ostatni wariant (\texttt{s.window = 3, t.window = 5}) zachowuje tę elastyczność, lecz dzięki wygładzeniu trendu charakteryzuje się bardziej uporządkowaną amplitudą.
+
+W rezultacie Rysunek \ref{fig:stlsezonautoplot} nie tylko potwierdza wnioski wynikające z porównania parametrów STL zaprezentowanego na Rysunku \ref{fig:stlparam}, lecz także precyzuje wpływ poszczególnych ustawień na zmienność sezonową. Zastosowanie mniejszych wartości \texttt{s.window} prowadzi do wzrostu zmienności sezonowości, natomiast parametr \texttt{t.window} stabilizuje komponent trendu, co pośrednio wygładza przebieg sezonu. Najbardziej realistyczne odwzorowanie sezonowości ruchu turystycznego zdaje się zapewniać wariant~4, łączący elastyczność sezonową z odpowiednio wygładzonym trendem.
+
+\subsection{Wpływ transformacji Boxa-Coxa na jakość dopasowania modeli dekompozycji}
+Transformacja Boxa-Coxa stanowi narzędzie umożliwiające stabilizację wariancji oraz poprawę zgodności szeregu
+czasowego z założeniami metod dekompozycji. Jej ogólna postać dana jest wzorem:
+\begin{equation*}
+f_{\lambda}(x) =
+\begin{cases}
+\dfrac{x^\lambda - 1}{\lambda}, & \lambda \neq 0, \\[6pt]
+\ln(x), & \lambda = 0.
+\end{cases}
+\end{equation*}
+Zastosowanie transformacji pozwala ograniczyć wpływ rosnącej wariancji wraz z poziomem szeregu, co często obserwuje 
+się w danych ekonomicznych i dotyczących ruchu turystycznego.
+W analizie wykorzystywana jest transformacja logarytmiczna odpowiadająca wartości $\lambda = 0$. Porównywane są dopasowania modeli addytywnych i multiplikatywnych, modeli \texttt{tslm} o różnym stopniu wielomianu trendu oraz dwóch wariantów dekompozycji STL. Każdy model analizowany jest w dwóch wersjach, czyli z wykorzystaniem danych oryginalnych oraz danych przekształconych transformacją Boxa-Coxa. 
+W dalszej części sekcji prezentowane są porównania graficzne oraz tabela współczynników $R^2$, co umożliwia ocenę, czy zastosowanie transformacji Boxa-Coxa prowadzi do zwiększenia jakości modelowania trendu i sezonowości w analizowanym szeregu czasowym.
+\subsubsection*{Transformacja Boxa-Coxa dla metody decompose()}
+<<dekomp_add_boxcox_autoplot, echo=FALSE, warning=FALSE, message=FALSE, fig.cap="\\label{fig:dekompAddBoxcoxAutoplot}Dekompozycja addytywna: oryginalna vs Box-Cox (lambda=0)", fig.width=8, fig.height=4>>=
+dane.lambda.0 <- BoxCox(dane, lambda=0)
+dekomp.add <- decompose(dane, type = "additive")
+fit.dekomp.add <- dekomp.add$trend + dekomp.add$seasonal
+dekomp.add.lambda.0 <- decompose(dane.lambda.0)
+fit.dekomp.add.lambda.0 <- dekomp.add.lambda.0$trend + dekomp.add.lambda.0$seasonal
+fit.dekomp.add.lambda.0 <- InvBoxCox(fit.dekomp.add.lambda.0, lambda=0)
+
+df_add <- data.frame(
+  Czas = time(dane),
+  Dane = as.numeric(dane),
+  Addytywna = as.numeric(fit.dekomp.add),
+  BoxCox = as.numeric(fit.dekomp.add.lambda.0)
+)
+
+ggplot(df_add, aes(x=Czas)) +
+  geom_line(aes(y=Dane, colour="Dane"), size=1) +
+  geom_line(aes(y=Addytywna, colour="Addytywna"), size=1) +
+  geom_line(aes(y=BoxCox, colour="Box-Cox"), size=1) +
+  scale_colour_manual(values=c("Dane"="black", "Addytywna"="pink", "Box-Cox"="lightblue")) +
+  theme_minimal() +
+  labs(y="Liczba turystów", x="Czas", colour="Legenda",
+       title="Dekompozycja addytywna z i bez transformacji Boxa-Coxa")
+@
+
+Porównanie dekompozycji addytywnej z danymi oryginalnymi oraz po zastosowaniu transformacji Boxa-Coxa (Rysunek \ref{fig:dekomp_add_boxcox_autoplot}) wskazuje na wyraźną poprawę dopasowania po przekształceniu. Bez transformacji model nie odtwarza narastającej amplitudy wahań sezonowych, co prowadzi do coraz większych odchyleń i niedoszacowania wartości w ostatnich latach. Zastosowanie transformacji Boxa-Coxa  stabilizuje skalę zmian, dzięki czemu dopasowanie znacznie lepiej pokrywa się z danymi obserwowanymi. Można zatem stwierdzić, że przy rosnącej intensywności wahań sezonowych użycie transformacji Boxa-Coxa przed dekompozycją addytywną prowadzi do zdecydowanie bardziej wiarygodnego odwzorowania struktury szeregu.
+
+<<dekomp_mul_boxcox_ggplot, echo=FALSE, warning=FALSE, message=FALSE, fig.cap="\\label{fig:dekompMulBoxcoxGgplot}Dekompozycja multiplikatywna vs Box-Cox + addytywna", fig.width=8, fig.height=4>>=
+dekomp.mul <- decompose(dane, type = "multiplicative")
+fit.dekomp.mul <- dekomp.mul$trend * dekomp.mul$seasonal
+df_mul <- data.frame(
+  Czas = time(dane),
+  Multiplikatywna = as.numeric(fit.dekomp.mul),
+  BoxCox_Addytywna = as.numeric(fit.dekomp.add.lambda.0)
+)
+
+ggplot(df_mul, aes(x=Czas)) +
+  geom_line(aes(y=Multiplikatywna, colour="Multiplikatywna"), size=1) +
+  geom_line(aes(y=BoxCox_Addytywna, colour="Box-Cox + Addytywna"), size=1) +
+  scale_colour_manual(values=c("Multiplikatywna"="black", "Box-Cox + Addytywna"="lightblue")) +
+  theme_minimal() +
+  labs(y="Liczba turystów", x="Czas", colour="Legenda",
+       title="Dekompozycja multiplikatywna i addytywna z transformacją Boxa-Coxa")
+   
+@
+Porównanie dekompozycji multiplikatywnej z dekompozycją addytywną po transformacji Boxa-Coxa (Rysunek \ref{fig:dekomp_mul_boxcox_ggplot}) wskazuje, że obie metody dają niemal identyczne dopasowanie. Linie odpowiadające modelom idealnie pokrywają się z danymi, prawidłowo odwzorowując rosnącą amplitudę wahań sezonowych. Wynika z tego, że zastosowanie transformacji Boxa-Coxa pozwala dekompozycji addytywnej uzyskać efekt zbliżony do modelu multiplikatywnego, skutecznie stabilizując wariancję i umożliwiając elastyczne modelowanie sezonowości proporcjonalnej do trendu.
+
+\subsubsection*{Transformacja Boxa-Coxa dla metody \texttt{tslm()}}
+<<tslm2_boxcox_ggplot, echo=FALSE, warning=FALSE, message=FALSE,fig.cap="\\label{fig:tslm2Boxcox}Porównanie dopasowania modelu TSLM2 z i bez transformacji Box-Cox", fig.width=8, fig.height=4>>=
+tslm0.lambda.0 <- tslm(dane ~ trend, lambda=0)
+tslm1.lambda.0 <- tslm(dane ~ season + trend, lambda=0)
+tslm2.lambda.0 <- tslm(dane ~ season + trend + I(trend^2), lambda=0)
+tslm3.lambda.0 <- tslm(dane ~ season + trend + I(trend^2) + I(trend^3), lambda=0)
+
+
+fit.tslm.0.lambda.0 <- fitted(tslm0.lambda.0)
+fit.tslm.1.lambda.0 <- fitted(tslm1.lambda.0)
+fit.tslm.2.lambda.0 <- fitted(tslm2.lambda.0)
+fit.tslm.3.lambda.0 <- fitted(tslm3.lambda.0)
+
+#wybieramy sobie przykladowo jeden do pokazania 
+fit.tslm2 <- fitted(tslm2)
+fit.tslm2.lambda.0 <- fitted(tslm2.lambda.0)
+
+
+df_tslm2 <- data.frame(
+  Czas = time(dane),
+  Dane = as.numeric(dane),
+  TSLM2 = as.numeric(fit.tslm2),
+  TSLM2_BoxCox = as.numeric(fit.tslm2.lambda.0)
+)
+
+ggplot(df_tslm2, aes(x=Czas)) +
+  geom_line(aes(y=Dane, colour="Dane"), size=1) +
+  geom_line(aes(y=TSLM2, colour="tslm2"), size=1) +
+  geom_line(aes(y=TSLM2_BoxCox, colour="tslm2 + Box-Cox"), size=1) +
+  scale_colour_manual(values=c(
+    "Dane"="black",
+    "tslm2"="pink",
+    "tslm2 + Box-Cox"="lightblue"
+  )) +
+  theme_minimal() +
+  labs(y="Liczba turystów", x="Czas", colour="Legenda",
+       title="Porównanie dopasowania modelu tslm2 z i bez transformacji Box-Cox")
+@
+
+Analiza przykładowego modelu \texttt{tslm2} z trendem kwadratowym (Rysunek~\ref{fig:tslm2Boxcox}) wykazuje, że bez transformacji Boxa-Coxa model systematycznie niedoszacowuje szczyty i przeszacowuje dołki. Po zastosowaniu transformacji Boxa-Coxa  dopasowanie ulega znaczącej poprawie, w szczególności dla danych sprzed 2006 roku. Wynika stąd, że transformacja Boxa-Coxa jest niezbędna w modelu \texttt{tslm2}, aby ustabilizować wariancję i zapewnić wiarygodne prognozowanie w przypadku zmiennej amplitudy sezonowej.
+
+<<tslm_r2_table, echo=FALSE, results='asis', message=FALSE, warning=FALSE>>=
+dane.lambda.0 <- BoxCox(dane, lambda=0)
+tslm0 <- tslm(austourists ~ trend) 
+tslm1 <- tslm(austourists ~ trend + season) 
+tslm2 <- tslm(austourists ~ season + trend + I(trend^2)) 
+tslm3 <- tslm(austourists ~ season + poly(trend, degree=3))
+
+tslm0.lambda.0 <- tslm(dane ~ trend, lambda=0)
+tslm1.lambda.0 <- tslm(dane ~ season + trend, lambda=0)
+tslm2.lambda.0 <- tslm(dane ~ season + trend + I(trend^2), lambda=0)
+tslm3.lambda.0 <- tslm(dane ~ season + trend + I(trend^2) + I(trend^3), lambda=0)
+
+r2_values <- data.frame(
+  Model = c("tsml0", "tsml1", "tslm2", "tslm3"),
+  "\\$R^2$" = c(
+    summary(tslm0)$r.squared,
+    summary(tslm1)$r.squared,
+    summary(tslm2)$r.squared,
+    summary(tslm3)$r.squared
+  ),
+  "\\$R^2 BoxCox$" = c(
+    summary(tslm0.lambda.0)$r.squared,
+    summary(tslm1.lambda.0)$r.squared,
+    summary(tslm2.lambda.0)$r.squared,
+    summary(tslm3.lambda.0)$r.squared
+  )
+)
+
+kable(
+  r2_values,
+  col.names = c("Model", "$R^2$", "$R^2$ (Box-Cox, $\\lambda=0)$"), 
+  caption="\\label{tab:tslmr2}Porównanie współczynnika $R^2$ dla modeli $\textt{tslm}$ przed i po transformacji Box-Cox",
+  escape = FALSE
+)
+
+@
+Porównanie współczynnika determinacji $R^2$ dla modeli TSLM przed i po transformacji Boxa-Coxa (Tabela~\ref{tab:tslmr2}) pokazuje wyraźną poprawę dopasowania po zastosowaniu transformacji, szczególnie w modelach uwzględniających sezonowość i nieliniowy trend. Dla modelu \texttt{tslm0} (tylko trend liniowy) poprawa jest niewielka, natomiast w modelach \texttt{tslm1}, \texttt{tslm2} i \texttt{tslm3} transformacja Boxa-Coxa znacząco zwiększa $R^2$, co wskazuje na lepsze odwzorowanie zmienności danych. Wynika stąd, że transformacja jest szczególnie przydatna w przypadku modeli z rosnącą amplitudą wahań sezonowych, pozwalając stabilizować wariancję i poprawić jakość dopasowania.
+
+\subsubsection{Transformacja Boxa-Coxa dla metody \texttt{stl()}}
+W tej sekcji przedstawiono wpływ transformacji Boxa-Coxa na dopasowanie dekompozycji STL.
+<<stl1_boxcox, echo=FALSE, warning=FALSE, message=FALSE,fig.cap="\\label{fig:stl1_boxcox}Dekompozycja STL 1 (s.window=periodic) z i bez transformacji Box-Cox", fig.width=8, fig.height=4>>=
+dane <- na.omit(austourists)
+stl.1.lambda.0 <- stl(dane.lambda.0, s.window='periodic')
+stl.2.lambda.0 <- stl(dane.lambda.0, s.window=5)
+
+# Dopasowania [fit.stl.x.lambda.0]
+# za pomocą trendcycle(stl.x.lambda.0) oraz seasonal(stl.x.lambda.0)
+fit.stl.1.lambda.0 <- trendcycle(stl.1.lambda.0) + seasonal(stl.1.lambda.0)
+fit.stl.2.lambda.0 <- trendcycle(stl.2.lambda.0) + seasonal(stl.2.lambda.0)
+
+# Odwrócenie dopasowań [fit.stl.x.lambda.0] 
+# za pomocą InvBoxCox()
+fit.stl.1.lambda.0 <- InvBoxCox(fit.stl.1.lambda.0,lambda=0)
+fit.stl.2.lambda.0 <- InvBoxCox(fit.stl.2.lambda.0,lambda=0)
+
+
+df_stl1 <- data.frame(
+  Czas = time(dane),
+  Dane = as.numeric(dane),
+  STL1 = as.numeric(fit.stl.1),
+  STL1_BoxCox = as.numeric(fit.stl.1.lambda.0)
+)
+
+ggplot(df_stl1, aes(x=Czas)) +
+  geom_line(aes(y=Dane, colour="Dane"), size=1) +
+  geom_line(aes(y=STL1, colour="STL1"), size=1) +
+  geom_line(aes(y=STL1_BoxCox, colour="STL1 + Box-Cox"), size=1) +
+  scale_colour_manual(values=c(
+    "Dane"="black",
+    "STL1"="pink",
+    "STL1 + Box-Cox"="lightblue"
+  )) +
+  theme_minimal() +
+  labs(y="Liczba turystów", x="Czas", colour="Legenda",
+       title="STL 1: s.window=periodic, z i bez Box-Cox")
+@
+Przykładowo, dla wariantu STL z parametrem \texttt{s.window='periodic'} (Rysunek~\ref{fig:stl1_boxcox}) zastosowanie transformacji stabilizuje wariancję i poprawia odwzorowanie rosnącej amplitudy sezonowej. Linia reprezentująca dopasowanie po transformacji o wiele lepiej pokrywa się z rzeczywistymi danymi, podczas gdy dopasowanie bez transformacji niedoszacowuje szczyty i przeszacowuje dołki w późniejszej części szeregu czasowego. 
+W pozostałych wariantach STL transformacja Boxa-Coxa nie przyniosła zauważalnej poprawy dopasowania, dlatego dalsza analiza ograniczona została do wariantu z największą potrzebą stabilizacji wariancji.
+
+\subsection{Ocena skuteczności eliminacji trendu i sezonowości na podstawie dekompozycji i różnicowania}
+
+W tej sekcji oceniana będzie skuteczność metod usuwania trendu i sezonowości w szeregu czasowym. Analiza obejmuje zarówno różnicowanie szeregu, najpierw względem trendu, a następnie względem sezonowości, jak i reszty uzyskane z dekompozycji multiplikatywnej, addytywnej z transformacją Boxa-Coxa, modelu \texttt{tslm} oraz dekompozycji STL. Różnicowanie jest prostą metodą eliminacji trendu i sezonowości, polegającą na odejmowaniu od każdej obserwacji wartości poprzedniej lub wartości z okresu sezonowego, co pozwala uzyskać szereg bardziej stacjonarny. Celem jest porównanie skuteczności poszczególnych podejść w stabilizacji szeregu oraz w eliminacji struktur trendu i sezonowości.
+
+<<diff_trend_season, echo=FALSE, warning=FALSE, message=FALSE, fig.cap="\\label{fig:diffTrendSeason}Szereg po różnicowaniu (trend + sezonowość)", fig.width=8, fig.height=4>>=
+# Różnicowanie: najpierw trend (lag = 1), potem sezonowość (lag = 4 dla kwartalnych danych)
+dane.diff.1 <- diff(dane, lag = 1)
+dane.diff.1.4 <- diff(dane.diff.1, lag = 4)
+
+ggtsdisplay(dane.diff.1.4,
+            main = "Szereg po różnicowaniu (trend + sezonowość)",
+            theme = theme_minimal())
+@
+
+<<reszty_mul, echo=FALSE, warning=FALSE, message=FALSE, fig.cap="\\label{fig:resztyMul}Reszty z dekompozycji multiplikatywnej",fig.width=8, fig.height=4>>=
+# Dekompozycja multiplikatywna
+dekomp.mul <- decompose(dane, type = "multiplicative")
+ggtsdisplay(dekomp.mul$random,
+            main = "Reszty z dekompozycji multiplikatywnej",
+            theme = theme_minimal())
+@
+
+<<reszty_add_boxcox, echo=FALSE, warning=FALSE, message=FALSE,fig.cap="\\label{fig:resztyAddBoxcox}Reszty z dekompozycji addytywnej + Box-Cox", fig.width=8, fig.height=4>>=
+dane.lambda.0 <- BoxCox(dane, lambda = 0)
+dekomp.add.lambda.0 <- decompose(dane.lambda.0)
+ggtsdisplay(dekomp.add.lambda.0$random,
+            main = "Reszty z dekompozycji addytywnej + Box-Cox",
+            theme = theme_minimal())
+@
+
+<<reszty_tslm2_boxcox, echo=FALSE, warning=FALSE, message=FALSE, fig.cap="\\label{fig:resztyTslm2boxcox}Reszty z modelu tslm2 + Box-Cox", fig.width=8, fig.height=4>>=
+tslm2.lambda.0 <- tslm(dane ~ season + poly(trend, degree = 2), lambda = 0)
+ggtsdisplay(residuals(tslm2.lambda.0),
+            main = "Reszty z modelu tslm2 + Box-Cox",
+            theme = theme_minimal())
+@
+
+<<reszty_stl_boxcox, echo=FALSE, warning=FALSE, message=FALSE,fig.cap="\\label{fig:resztyStlBoxcox}Reszty z dekompozycji STL + Box-Cox", fig.width=8, fig.height=4>>=
+# Dekompozycja STL + Box-Cox
+stl.4.lambda.0 <- stl(dane.lambda.0, s.window = 13, t.window = 7)
+ggtsdisplay(remainder(stl.4.lambda.0),
+            main = "Reszty z dekompozycji STL + Box-Cox",
+            theme = theme_minimal())
+@
+Szereg po podwójnym różnicowaniu (Rysunek \ref{fig:diffTrendSeason}) (najpierw lag = 1, następnie lag = 4) oscyluje wokół zera, co wskazuje na usunięcie trendu i większości sezonowości. Analiza funkcji autokorelacji (ACF) wykazuje istotny skok przy lag = 4, a pozostałe opóźnienia mieszczą się w granicach losowości, bądź odstają nieistotnie duzo, co sugeruje utrzymanie się sezonowego efektu autoregresji. Analogicznie funkcja częściowej autokorelacji (PACF) wskazuje wyraźny skok przy lag = 4, podczas gdy pozostałe wartości pozostają nieistotne.
+
+Reszty z dekompozycji multiplikatywnej (Rysunek \ref{fig:resztyMul}) oscylują wokół wartości 1 (w skali multiplikatywnej) i nie wykazują trendu ani sezonowości. Analiza funkcji autokorelacji (ACF) i częściowej autokorelacji (PACF) pokazuje, że wszystkie opóźnienia (poza lag = 0) mieszczą się w granicach losowości, co sugeruje brak istotnych zależności w resztach. Dekompozycja multiplikatywna skutecznie eliminuje trend i sezonowość, generując reszty stacjonarne i nieskorelowane. Mimo że reszty nie są idealnie losowe, model dobrze odwzorowuje strukturę szeregu.
+
+Reszty z dekompozycji addytywnej po transformacji Box-Cox oscylują wokół zera i nie wykazują trendu ani sezonowości, a skala wahań jest mniejsza niż w przypadku dekompozycji multiplikatywnej. Analiza ACF pokazuje, że wszystkie autokorelacje mieszczą się w granicach losowości, natomiast PACF dla lagów 1–3 wskazuje na minimalną pozostałość krótkookresowej autokorelacji. Metoda addytywna z Box-Cox daje podobne wyniki w zakresie ACF co dekompozycja multiplikatywna, choć PACF sugeruje nieco słabsze usunięcie krótkookresowych zależności, co jednak pozostaje subtelne i nie obniża jakości modelu (Rysunek~\ref{fig:resztyAddBoxcox}).
+
+Analiza reszt z modelu \texttt{tslm2} po transformacji Box-Cox (Rysunek~\ref{fig:resztyTslm2boxcox}) wykazuje, że reszty mają stałą, niską amplitudę w całym okresie. Świadczy to jednorodności wariancji. Analiza ACF wskazuje, że wszystkie korelacje mieszczą się w granicach losowości i nie występują istotne opóźnienia. PACF prezentuje najlepsze wyniki spośród porównywanych metod, co sugeruje skuteczne usunięcie krótkookresowych zależności i bardzo dobre dopasowanie modelu .
+
+Ostatecznie reszty z dekompozycji STL po zastosowaniu transformacji Box-Cox
+(Rysunek~\ref{fig:resztyStlBoxcox}) charakteryzują się stosunkowo jednorodną wariancją, choć nieco większa niż w modelu \texttt{tslm2}. Analiza ACF wskazuje na wolniejsze zanikanie korelacji kilka pierwszych lagów wykazuje wartości nieco powyżej granic losowości. PACF ujawnia większą liczbę istotnych opóźnień, szczególnie przy lagach 1, 2  i 4 co sugeruje obecność pozostałych krótkookresowych zależności w resztach.
+
+Analiza skuteczności eliminacji trendu i sezonowości wskazuje, że podwójne różnicowanie szeregu skutecznie usuwa trend oraz większość sezonowości, pozostawiając jedynie minimalny efekt sezonowy (Rysunek \ref{fig:diff_trend_season}). Dekompozycja multiplikatywna generuje reszty stacjonarne i niemal całkowicie nieskorelowane (Rysunek \ref{fig:reszty_mul}), natomiast addytywna dekompozycja po zastosowaniu transformacji Box-Cox stabilizuje wariancję i usuwa większość struktur sezonowych, choć krótkookresowe zależności mogą pozostać w niewielkim stopniu (Rysunek \ref{fig:resztyAddBoxcox}). Model \texttt{tslm2} z transformacją Box-Cox charakteryzuje się resztami o najbardziej jednorodnej wariancji i minimalnych autokorelacjach (Rysunek \ref{fig:resztyTslm2boxcox}), natomiast dekompozycja STL po Box-Cox zapewnia stabilną wariancję, ale może pozostawiać niewielkie krótkookresowe zależności w resztach (Rysunek \ref{fig:resztyStlBoxcox}). Wnioski te potwierdzają, że transformacja Box-Cox znacząco poprawia stabilizację wariancji w szeregach czasowych z rosnącą amplitudą sezonową, umożliwiając skuteczniejsze modelowanie i dalszą analizę danych turystycznych.
+\end{document}
